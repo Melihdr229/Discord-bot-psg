@@ -1,4 +1,4 @@
-discord.py
-PyNaCl
-yt-dlp
+discord.py[voice]
 flask
+gTTS
+PyNaCl
