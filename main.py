@@ -41,7 +41,7 @@ refleks_kanallari = {}
 dm_kapali_kullanicilar = set()
 rol_mesaj_sistemi_kapali = set()
 dogrulama_kapali_sunucular = set()
-aktif_dogrulama_kanallari = {}  # user_id: channel_id
+aktif_dogrulama_kanallari = {}
 son_ses_durumu = {}
 
 
@@ -334,7 +334,7 @@ class DogrulamaButonu(discord.ui.Button):
 
 class DogrulamaView(discord.ui.View):
     def __init__(self, member: discord.Member, kanal: discord.TextChannel, dogru_kod: str, test_modu: bool = False):
-        super().__init__(timeout=180)  # 3 dakika süre
+        super().__init__(timeout=180)
         self.member = member
         self.kanal = kanal
         self.dogru_kod = dogru_kod
@@ -432,7 +432,7 @@ async def ozel_dogrulama_baslat(member: discord.Member, test_modu: bool = False)
 
 @bot.event
 async def on_ready():
-    print(f"Giriş yapıldı! Bot aktif: {bot.user} (v3.0 Özel Doğrulama & Optimize)")
+    print(f"Giriş yapıldı! Bot aktif: {bot.user} (v4.0 Optimize)")
     for dongu in [istatistik_guncelle, saatlik_soru_gonderici, on_dakika_tarama_ve_refleks, otomatik_kayit_dongusu]:
         if not dongu.is_running():
             dongu.start()
@@ -599,7 +599,6 @@ async def on_member_remove(member):
     if not member.guild:
         return
 
-    # Eğer doğrulama kanalındayken sunucudan çıkarsa özel kanalını anında temizle
     if member.id in aktif_dogrulama_kanallari:
         kanal_id = aktif_dogrulama_kanallari.pop(member.id)
         kanal = member.guild.get_channel(kanal_id)
@@ -1558,7 +1557,7 @@ async def ban(ctx, member: discord.Member, *, sebep: str = "Belirtilmedi"):
 @bot.command(name="yardim", aliases=["yardım"])
 async def yardim(ctx):
     embed = discord.Embed(
-        title="🤖 Ultimate Mega Bot v3.0 - Komut Merkezi",
+        title="🤖 Ultimate Mega Bot v4.0 - Komut Merkezi",
         description="Sunucuyu yönetmek, korumak ve eğlenmek için tüm komutlar:",
         color=discord.Color.green(),
     )
@@ -1619,7 +1618,7 @@ async def yardim(ctx):
         inline=False,
     )
 
-    embed.set_footer(text="Ultimate Mega Bot v3.0 • Özel Kanal Bot Kontrolü Aktif")
+    embed.set_footer(text="Ultimate Mega Bot v4.0 • Özel Kanal Doğrulama & Optimize Sürüm")
     await ctx.send(embed=embed)
 
 
