@@ -1,5 +1,2 @@
-discord.py[voice]
+discord.py
 flask
-gTTS
-PyNaCl
-imageio-ffmpeg
