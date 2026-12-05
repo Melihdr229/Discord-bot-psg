@@ -15,6 +15,7 @@ intents.voice_states = True
 bot = commands.Bot(command_prefix="!", intents=intents, help_command=None)
 
 VERI_DOSYASI = "bot_verileri.json"
+OYUN_ZAMAN_ASIMI = 600  # 10 dakika (saniye)
 veri_degisti = False
 
 
@@ -67,8 +68,10 @@ def veri_kaydet(zorla: bool = False):
             "rol_mesaj_sistemi_kapali": list(rol_mesaj_sistemi_kapali),
             "dogrulama_kapali_sunucular": list(dogrulama_kapali_sunucular),
         }
-        with open(VERI_DOSYASI, "w", encoding="utf-8") as f:
+        gecici_dosya = f"{VERI_DOSYASI}.tmp"
+        with open(gecici_dosya, "w", encoding="utf-8") as f:
             json.dump(veri, f, ensure_ascii=False, indent=2)
+        os.replace(gecici_dosya, VERI_DOSYASI)
         veri_degisti = False
     except Exception as e:
         print(f"Veri kaydetme hatası: {e}")
@@ -94,6 +97,18 @@ def veri_yukle():
         dogrulama_kapali_sunucular = set(veri.get("dogrulama_kapali_sunucular", []))
     except Exception as e:
         print(f"Veri yükleme hatası: {e}")
+
+
+def oyun_suresi_doldu_mu(kayit: dict, simdi: float) -> bool:
+    baslangic = kayit.get("baslangic")
+    return baslangic is not None and (simdi - baslangic) > OYUN_ZAMAN_ASIMI
+
+
+def eski_oyunlari_temizle(kanal_id: int):
+    simdi = time.time()
+    for sozluk in (milyoner_oyunlari, adam_asmaca_oyunlari, hizli_yaz_oyunlari, aktif_tahminler):
+        if kanal_id in sozluk and oyun_suresi_doldu_mu(sozluk[kanal_id], simdi):
+            del sozluk[kanal_id]
 
 
 veri_yukle()
@@ -431,10 +446,29 @@ async def ozel_dogrulama_baslat(member: discord.Member, test_modu: bool = False)
     return kanal
 
 
+def hedef_sohbet_kanali_bul(guild: discord.Guild):
+    if guild.id in refleks_kanallari:
+        kanal = guild.get_channel(refleks_kanallari[guild.id])
+        if kanal:
+            return kanal
+    sohbet_kanali = next((c for c in guild.text_channels if "sohbet" in tr_lower(c.name)), None)
+    if sohbet_kanali:
+        return sohbet_kanali
+    for kanal in guild.text_channels:
+        if kanal.permissions_for(guild.me).send_messages:
+            return kanal
+    return None
+
+
 @bot.event
 async def on_ready():
-    print(f"Giriş yapıldı! Bot aktif: {bot.user} (v4.2 20 Dakika Oda Espri Döngüsü)")
-    for dongu in [istatistik_guncelle, saatlik_soru_gonderici, yirmi_dakika_oda_ismi_ve_refleks, otomatik_kayit_dongusu]:
+    print(f"Giriş yapıldı! Bot aktif: {bot.user} (v4.4 Optimize + !durum)")
+    for dongu in [
+        istatistik_guncelle,
+        saatlik_soru_gonderici,
+        yirmi_dakika_oda_ismi_ve_refleks,
+        otomatik_kayit_dongusu,
+    ]:
         if not dongu.is_running():
             dongu.start()
 
@@ -550,12 +584,7 @@ async def yirmi_dakika_oda_ismi_ve_refleks():
                 except discord.HTTPException as e:
                     print(f"Ses kanal ismi güncellenemedi: {e}")
 
-        kanal = None
-        if guild.id in refleks_kanallari:
-            kanal = guild.get_channel(refleks_kanallari[guild.id])
-        if not kanal:
-            kanal = next((c for c in guild.text_channels if "sohbet" in tr_lower(c.name)), None)
-
+        kanal = hedef_sohbet_kanali_bul(guild)
         if kanal and kanal.id not in refleks_oyunlari:
             rastgele_kelime = random.choice(REFLEKS_KELIMELERI)
             refleks_oyunlari[kanal.id] = {
@@ -780,4 +809,337 @@ async def on_voice_state_update(member, before, after):
         except Exception:
             pass
 
-    if before.channel and ("in Odası" in before.channel.name or "Among Us Odası" in before
+    if before.channel and ("in Odası" in before.channel.name or "Among Us Odası" in before.channel.name):
+        if len(before.channel.members) == 0:
+            kilitli_odalilar.discard(before.channel.id)
+            try:
+                await before.channel.delete()
+            except Exception:
+                pass
+
+    if after.channel and after.channel.name == "➕ Oda Oluştur":
+        try:
+            yeni_kanal = await member.guild.create_voice_channel(f"🔊 | {member.name}'in Odası", category=after.channel.category)
+            await member.move_to(yeni_kanal)
+        except Exception:
+            pass
+
+    if after.channel and after.channel.name == "➕ Among Us Odası":
+        try:
+            yeni_kanal = await member.guild.create_voice_channel(f"🚀 | {member.name}'in Among Us Odası", category=after.channel.category, user_limit=12)
+            await member.move_to(yeni_kanal)
+        except Exception:
+            pass
+
+    simdiki_zaman = time.time()
+    if before.channel is None and after.channel is not None:
+        if not after.self_mute and not after.self_deaf:
+            ses_takip[member.id] = simdiki_zaman
+    elif before.channel is not None and after.channel is None:
+        if member.id in ses_takip:
+            dakika = int((simdiki_zaman - ses_takip.pop(member.id)) // 60)
+            if dakika > 0:
+                ses_xp[member.id] = ses_xp.get(member.id, 0) + (dakika * random.randint(10, 20))
+                veri_isaretle()
+
+
+# --- 4. MESAJ KONTROLÜ, KÜFÜR FİLTRESİ VE OYUNLAR ---
+@bot.event
+async def on_message(message):
+    if message.author.bot or not message.guild:
+        return
+
+    eski_oyunlari_temizle(message.channel.id)
+    mesaj_metni = tr_lower(message.content.strip())
+
+    # Refleks Oyunu Kontrolü
+    if message.channel.id in refleks_oyunlari:
+        oyun = refleks_oyunlari[message.channel.id]
+        if oyun["aktif"] and mesaj_metni == oyun["kelime"]:
+            gecen_sure = round(time.time() - oyun["baslangic"], 2)
+            del refleks_oyunlari[message.channel.id]
+            await message.channel.send(
+                f"🏆 **Tebrikler {message.author.mention}!** Şimşek gibi çakarak **{gecen_sure} saniyede** doğru kelimeyi yazdın ve kazandın!\n\n🎁 **Ödülün (Günün Esprisi):** {random.choice(ESPRILER)}"
+            )
+            return
+
+    # Hızlı Yazma Yarışması Kontrolü
+    if message.channel.id in hizli_yaz_oyunlari:
+        oyun = hizli_yaz_oyunlari[message.channel.id]
+        hedef_cumle = oyun["cumle"]
+        if mesaj_metni == "iptal":
+            del hizli_yaz_oyunlari[message.channel.id]
+            await message.channel.send("🛑 Hızlı yazma yarışması iptal edildi.")
+            return
+        if mesaj_metni == hedef_cumle:
+            del hizli_yaz_oyunlari[message.channel.id]
+            await message.channel.send(
+                f"🏆 Tebrikler {message.author.mention}! Cümleyi en hızlı ve hatasız yazarak yarışı kazandın! **Çok akıllısın maşallah!** 👑✨"
+            )
+            return
+
+    # Kim Milyoner Olmak İster Kontrolü
+    if message.channel.id in milyoner_oyunlari:
+        oyun = milyoner_oyunlari[message.channel.id]
+        if message.author.id == oyun["oyuncu_id"] and mesaj_metni == "iptal":
+            del milyoner_oyunlari[message.channel.id]
+            await message.channel.send("🛑 Milyoner yarışması iptal edildi.")
+            return
+        if mesaj_metni in ["a", "b", "c", "d"] and message.author.id == oyun["oyuncu_id"]:
+            oyun["baslangic"] = time.time()
+            aktif_soru = oyun["sorular"][oyun["tur"]]
+            if mesaj_metni == aktif_soru["cevap"]:
+                oyun["tur"] += 1
+                if oyun["tur"] >= 5:
+                    del milyoner_oyunlari[message.channel.id]
+                    await message.channel.send(
+                        f"🏆 İNANILMAZ! {message.author.mention} tüm soruları doğru bildi ve **1.000.000 TL** Büyük Ödülü kazandı! **Çok akıllısın maşallah!** 👑✨"
+                    )
+                else:
+                    sonraki_soru = oyun["sorular"][oyun["tur"]]
+                    secenekler_metni = "\n".join(sonraki_soru["secenekler"])
+                    embed = discord.Embed(
+                        title=f"💰 Milyoner Yarışması | Soru {oyun['tur'] + 1} / 5",
+                        description=f"✅ **Doğru bildin!** Sıradaki Ödül: **{ODULLER[oyun['tur']]}**\n\n**Soru:** {sonraki_soru['soru']}\n\n{secenekler_metni}\n\n*Cevap vermek için harf yaz (A, B, C, D) | Çıkmak için: `iptal`*",
+                        color=discord.Color.gold(),
+                    )
+                    await message.channel.send(embed=embed)
+            else:
+                del milyoner_oyunlari[message.channel.id]
+                await message.channel.send(
+                    f"❌ Yanlış cevap! Yarışmadan elendin. Doğru cevap: **{aktif_soru['cevap'].upper()}** şıkkıydı."
+                )
+            return
+
+    # Adam Asmaca Kontrolü
+    if message.channel.id in adam_asmaca_oyunlari:
+        oyun = adam_asmaca_oyunlari[message.channel.id]
+        if mesaj_metni == "iptal":
+            del adam_asmaca_oyunlari[message.channel.id]
+            await message.channel.send(f"🛑 Adam Asmaca iptal edildi. Kelime: **{oyun['kelime'].upper()}**")
+            return
+        if mesaj_metni == oyun["kelime"]:
+            del adam_asmaca_oyunlari[message.channel.id]
+            await message.channel.send(
+                f"🎉 Tebrikler {message.author.mention}! Kelimeyi tek seferde bildin: **{oyun['kelime'].upper()}**. **Çok akıllısın maşallah!** 👑"
+            )
+            return
+        if len(mesaj_metni) == 1 and mesaj_metni.isalpha():
+            oyun["baslangic"] = time.time()
+            harf = mesaj_metni
+            if harf in oyun["tahminler"]:
+                await message.channel.send("⚠️ Bu harfi zaten söyledin!", delete_after=4)
+            elif harf in oyun["kelime"]:
+                oyun["tahminler"].append(harf)
+                gizli_goruntu = " ".join([h if h in oyun["tahminler"] or h == " " else "_" for h in oyun["kelime"]])
+                if "_" not in gizli_goruntu:
+                    del adam_asmaca_oyunlari[message.channel.id]
+                    await message.channel.send(
+                        f"🎉 Tebrikler {message.author.mention}! Kelimeyi bildin: **{oyun['kelime'].upper()}**. **Çok akıllısın maşallah!** 👑"
+                    )
+                else:
+                    await message.channel.send(
+                        f"✅ Doğru harf! Durum: `{gizli_goruntu}`\nSöylenenler: {', '.join(oyun['tahminler'])}"
+                    )
+            else:
+                oyun["tahminler"].append(harf)
+                oyun["can"] -= 1
+                if oyun["can"] <= 0:
+                    del adam_asmaca_oyunlari[message.channel.id]
+                    await message.channel.send(
+                        f"💀 Oyunu kaybettin! Doğru kelime: **{oyun['kelime'].upper()}**"
+                    )
+                else:
+                    gizli_goruntu = " ".join([h if h in oyun["tahminler"] or h == " " else "_" for h in oyun["kelime"]])
+                    await message.channel.send(
+                        f"❌ Yanlış harf! Kalan Can: **{oyun['can']}** ❤️\nDurum: `{gizli_goruntu}`"
+                    )
+
+    # 3 Saatlik Bilgi Sorusu Cevap Kontrolü
+    if message.channel.id in aktif_sorular:
+        if aktif_sorular[message.channel.id] in mesaj_metni:
+            del aktif_sorular[message.channel.id]
+            await message.channel.send(
+                f"🎉 Helal olsun {message.author.mention}, doğru bildin! **Çok akıllısın maşallah!** 👑"
+            )
+
+    if mesaj_metni in OTO_CEVAPLAR:
+        await message.channel.send(OTO_CEVAPLAR[mesaj_metni])
+
+    if message.mentions:
+        for user in message.mentions:
+            if user.id in afk_kullanicilar:
+                await message.channel.send(f"💤 **{user.name}** şu an uzakta (AFK). Sebep: *{afk_kullanicilar[user.id]}*")
+
+    if message.author.id in afk_kullanicilar and not mesaj_metni.startswith("!afk"):
+        del afk_kullanicilar[message.author.id]
+        try:
+            await message.channel.send(f"👋 Hoş geldin {message.author.mention}, AFK modundan çıktın!", delete_after=5)
+        except Exception:
+            pass
+
+    if message.channel.id in aktif_tahminler:
+        oyun = aktif_tahminler[message.channel.id]
+        if mesaj_metni == "iptal":
+            gizli_sayi = aktif_tahminler.pop(message.channel.id)["sayi"]
+            await message.channel.send(f"🛑 Sayı tahmin oyunu iptal edildi. Tutulan sayı **{gizli_sayi}** idi.")
+            return
+        try:
+            tahmin_sayi = int(message.content.strip())
+            gizli_sayi = oyun["sayi"]
+            if tahmin_sayi == gizli_sayi:
+                del aktif_tahminler[message.channel.id]
+                await message.channel.send(
+                    f"🎉 Helal olsun {message.author.mention}, doğru tahmin ettin! Sayı **{gizli_sayi}** idi. 🏆"
+                )
+            elif tahmin_sayi < gizli_sayi:
+                await message.add_reaction("⬆️")
+            else:
+                await message.add_reaction("⬇️")
+        except ValueError:
+            pass
+
+    for kelime in YASAKLI_KELIMELER:
+        if kelime in mesaj_metni:
+            try:
+                await message.delete()
+                await message.channel.send(
+                    f"⚠️ {message.author.mention}, bu sunucuda küfür ve hakaretlere izin verilmiyor!",
+                    delete_after=5,
+                )
+                return
+            except Exception:
+                pass
+
+    user_xp[message.author.id] = user_xp.get(message.author.id, 0) + random.randint(5, 15)
+    veri_isaretle()
+
+    await bot.process_commands(message)
+
+
+# --- 5. OYUN KOMUTLARI ---
+@bot.command(name="refleks")
+async def refleks(ctx):
+    if ctx.channel.id in refleks_oyunlari:
+        await ctx.send("⚠️ Bu kanalda zaten devam eden bir refleks yarışı var!")
+        return
+
+    rastgele_kelime = random.choice(REFLEKS_KELIMELERI)
+    refleks_oyunlari[ctx.channel.id] = {
+        "baslangic": time.time(),
+        "aktif": False,
+        "kelime": rastgele_kelime,
+    }
+    await ctx.send("⚡ **Refleks Oyunu Başladı!** Dikkatli ol, birazdan komut patlayacak...")
+    await asyncio.sleep(random.randint(3, 7))
+
+    if ctx.channel.id in refleks_oyunlari:
+        refleks_oyunlari[ctx.channel.id]["aktif"] = True
+        refleks_oyunlari[ctx.channel.id]["baslangic"] = time.time()
+        await ctx.send(f"🚨 **ŞİMDİ YAZ!** Sohbete ilk **`{rastgele_kelime}`** yazan kazanır!")
+
+
+@bot.command(name="milyoner")
+async def milyoner(ctx, kategori: str = None):
+    eski_oyunlari_temizle(ctx.channel.id)
+    if ctx.channel.id in milyoner_oyunlari:
+        await ctx.send("⚠️ Bu kanalda zaten devam eden bir Milyoner yarışması var! Bitirmek için `iptal` yaz.")
+        return
+
+    kategori = tr_lower(kategori) if kategori else None
+    tum_kategoriler = list(MILYONER_VERITABANI.keys())
+    secilen_kat = kategori if (kategori and kategori in tum_kategoriler) else random.choice(tum_kategoriler)
+
+    kategori_sorulari = MILYONER_VERITABANI[secilen_kat]
+    secilen_tur_sorulari = random.sample(kategori_sorulari, min(5, len(kategori_sorulari)))
+
+    milyoner_oyunlari[ctx.channel.id] = {
+        "oyuncu_id": ctx.author.id,
+        "sorular": secilen_tur_sorulari,
+        "tur": 0,
+        "baslangic": time.time(),
+    }
+
+    ilk_soru = secilen_tur_sorulari[0]
+    secenekler_metni = "\n".join(ilk_soru["secenekler"])
+    embed = discord.Embed(
+        title=f"💰 Kim Milyoner Olmak İster? ({secilen_kat.upper()})",
+        description=f"🎯 Yarışmacı: {ctx.author.mention}\n1. Soru Ödülü: **{ODULLER[0]}**\n\n**Soru:** {ilk_soru['soru']}\n\n{secenekler_metni}\n\n*Cevap için harf yaz (A, B, C, D) | Çıkmak için: `iptal`*",
+        color=discord.Color.gold(),
+    )
+    await ctx.send(embed=embed)
+
+
+@bot.command(name="adam-asmaca", aliases=["adamasmaca"])
+async def adam_asmaca(ctx, kategori: str = None):
+    eski_oyunlari_temizle(ctx.channel.id)
+    if ctx.channel.id in adam_asmaca_oyunlari:
+        await ctx.send("⚠️ Bu kanalda zaten devam eden bir Adam Asmaca oyunu var! İptal için `iptal` yaz.")
+        return
+
+    kategori = tr_lower(kategori) if kategori else None
+    if kategori and kategori in ASMACA_KATEGORILERI:
+        secilen_kelime = random.choice(ASMACA_KATEGORILERI[kategori])
+        kategori_adi = kategori.upper()
+    else:
+        rastgele_kat = random.choice(list(ASMACA_KATEGORILERI.keys()))
+        secilen_kelime = random.choice(ASMACA_KATEGORILERI[rastgele_kat])
+        kategori_adi = rastgele_kat.upper()
+
+    adam_asmaca_oyunlari[ctx.channel.id] = {
+        "kelime": secilen_kelime,
+        "tahminler": [],
+        "can": 6,
+        "baslangic": time.time(),
+    }
+
+    gizli_goruntu = " ".join(["_" if h != " " else "  " for h in secilen_kelime])
+    embed = discord.Embed(
+        title=f"🎮 Adam Asmaca Başladı! ({kategori_adi})",
+        description=f"Kelimeyi bulmak için tek harf veya kelimenin tamamını yaz!\n\n**Kelime:** `{gizli_goruntu}`\n❤️ **Kalan Can:** 6\n*(İptal etmek için `iptal` yaz)*",
+        color=discord.Color.blue(),
+    )
+    await ctx.send(embed=embed)
+
+
+@bot.command(name="hizli-yaz", aliases=["hızlı-yaz", "hizliyaz", "hızlıyaz"])
+async def hizli_yaz(ctx):
+    eski_oyunlari_temizle(ctx.channel.id)
+    if ctx.channel.id in hizli_yaz_oyunlari:
+        await ctx.send("⚠️ Bu kanalda zaten devam eden bir Hızlı Yazma yarışması var! İptal için `iptal` yaz.")
+        return
+
+    secilen_cumle = random.choice(HIZLI_YAZ_METINLERI)
+    hizli_yaz_oyunlari[ctx.channel.id] = {"cumle": secilen_cumle, "baslangic": time.time()}
+    embed = discord.Embed(
+        title="⚡ Hızlı Yazma Yarışması Başladı!",
+        description=f"Aşağıdaki cümleyi **en hızlı ve hatasız şekilde** yazan kazanır!\n\n> `{secilen_cumle}`",
+        color=discord.Color.blurple(),
+    )
+    await ctx.send(embed=embed)
+
+
+@bot.command(name="oyun-iptal", aliases=["oyuniptal"])
+async def oyun_iptal(ctx):
+    cid = ctx.channel.id
+    iptal_edilen = []
+    for ad, sozluk in [
+        ("Refleks", refleks_oyunlari),
+        ("Milyoner", milyoner_oyunlari),
+        ("Adam Asmaca", adam_asmaca_oyunlari),
+        ("Hızlı Yazma", hizli_yaz_oyunlari),
+        ("Sayı Tahmin", aktif_tahminler),
+    ]:
+        if cid in sozluk:
+            del sozluk[cid]
+            iptal_edilen.append(ad)
+    if iptal_edilen:
+        await ctx.send(f"🛑 Bu kanaldaki aktif oyun(lar) kapatıldı: **{', '.join(iptal_edilen)}**")
+    else:
+        await ctx.send("ℹ️ Bu kanalda şu an aktif bir oyun bulunmuyor.")
+
+
+@bot.command(name="satranç", aliases=["satranc"])
+async def satranc(ctx):
+    embed = discord.Embed(
+        title
