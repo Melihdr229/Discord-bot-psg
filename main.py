@@ -473,7 +473,7 @@ def hedef_sohbet_kanali_bul(guild: discord.Guild):
 
 @bot.event
 async def on_ready():
-    print(f"Giriş yapıldı! Bot aktif: {bot.user} (v5.0 5 Dakikada Bir Oda Adı)")
+    print(f"Giriş yapıldı! Bot aktif: {bot.user} (v5.1 Render Fix)")
     for dongu in [
         istatistik_guncelle,
         saatlik_soru_gonderici,
@@ -572,4 +572,464 @@ async def bes_dakika_oda_ismi_ve_refleks():
         for vc in guild.voice_channels:
             if any(etiket in vc.name for etiket in ["Toplam Üye:", "Kullanıcı:", "Bot Sayısı:", "Oda Oluştur", "Among Us Odası"]):
                 continue
-            kisi_sayisi = sum(1 for m in vc.members if not m.
+            kisi_sayisi = sum(1 for m in vc.members if not m.bot)
+            if kisi_sayisi > max_kisi:
+                max_kisi = kisi_sayisi
+                en_kalabalik_kanal = vc
+
+        if en_kalabalik_kanal and max_kisi > 0:
+            onceki_isim = son_kanal_ismi.get(en_kalabalik_kanal.id)
+            musait_isimler = [isim for isim in ODA_ISIM_HAVUZU if isim != onceki_isim] or ODA_ISIM_HAVUZU
+            secilen_isim = random.choice(musait_isimler)
+            yeni_isim = secilen_isim
+
+            if en_kalabalik_kanal.name != yeni_isim:
+                try:
+                    await en_kalabalik_kanal.edit(name=yeni_isim)
+                    son_ses_durumu[en_kalabalik_kanal.id] = max_kisi
+                    son_kanal_ismi[en_kalabalik_kanal.id] = secilen_isim
+                except discord.HTTPException as e:
+                    print(f"Ses kanal ismi güncellenemedi: {e}")
+
+        kanal = hedef_sohbet_kanali_bul(guild)
+        if kanal and kanal.id not in refleks_oyunlari:
+            rastgele_kelime = random.choice(REFLEKS_KELIMELERI)
+            refleks_oyunlari[kanal.id] = {
+                "baslangic": time.time(),
+                "aktif": False,
+                "kelime": rastgele_kelime,
+            }
+            try:
+                await kanal.send("⚡ **5 Dakikalık Hızlı Refleks Vakti!**\nHazırlanın... Rastgele bir komut patlayacak!")
+            except Exception:
+                refleks_oyunlari.pop(kanal.id, None)
+                continue
+
+            await asyncio.sleep(random.randint(3, 8))
+
+            if kanal.id in refleks_oyunlari:
+                refleks_oyunlari[kanal.id]["aktif"] = True
+                refleks_oyunlari[kanal.id]["baslangic"] = time.time()
+                try:
+                    await kanal.send(f"🚨 **ŞİMDİ YAZ!** Sohbete ilk **`{rastgele_kelime}`** yazan kazanır!")
+                except Exception:
+                    refleks_oyunlari.pop(kanal.id, None)
+
+
+@bes_dakika_oda_ismi_ve_refleks.before_loop
+async def before_bes_dakika_oda_ismi():
+    await bot.wait_until_ready()
+
+
+@bot.event
+async def on_member_join(member):
+    if member.bot:
+        return
+    if member.guild.id in dogrulama_kapali_sunucular:
+        await uye_onayla_ve_karsila(member, test_modu=False)
+        return
+    await ozel_dogrulama_baslat(member, test_modu=False)
+
+
+@bot.event
+async def on_member_remove(member):
+    if not member.guild:
+        return
+    if member.id in aktif_dogrulama_kanallari:
+        kanal_id = aktif_dogrulama_kanallari.pop(member.id)
+        kanal = member.guild.get_channel(kanal_id)
+        if kanal:
+            try:
+                await kanal.delete(reason="Kullanıcı doğrulamayı tamamlamadan ayrıldı")
+            except Exception:
+                pass
+    log_kanal = discord.utils.get(member.guild.text_channels, name="mod-log")
+    if not log_kanal:
+        return
+    try:
+        async for entry in member.guild.audit_logs(limit=1, action=discord.AuditLogAction.kick):
+            if entry.target.id == member.id:
+                embed = discord.Embed(
+                    title="👢 Üye Kicklendi (Atıldı)",
+                    description=f"**Atılan:** {member.mention} ({member.name})\n**Atan Yetkili:** {entry.user.mention}\n**Sebep:** {entry.reason or 'Belirtilmedi'}",
+                    color=discord.Color.orange(),
+                )
+                await log_kanal.send(embed=embed)
+                return
+    except Exception:
+        pass
+    embed = discord.Embed(
+        title="📤 Sunucudan Ayrıldı",
+        description=f"**Üye:** {member.mention} ({member.name})",
+        color=discord.Color.dark_gray(),
+    )
+    try:
+        await log_kanal.send(embed=embed)
+    except Exception:
+        pass
+
+
+@bot.event
+async def on_member_ban(guild, user):
+    log_kanal = discord.utils.get(guild.text_channels, name="mod-log")
+    if log_kanal:
+        try:
+            async for entry in guild.audit_logs(limit=1, action=discord.AuditLogAction.ban):
+                if entry.target.id == user.id:
+                    embed = discord.Embed(
+                        title="🔨 Üye Banlandı (Yasaklandı)",
+                        description=f"**Yasaklanan:** {user.mention} ({user.name})\n**Yasaklayan Yetkili:** {entry.user.mention}\n**Sebep:** {entry.reason or 'Belirtilmedi'}",
+                        color=discord.Color.dark_red(),
+                    )
+                    await log_kanal.send(embed=embed)
+                    return
+        except Exception:
+            pass
+
+
+@bot.event
+async def on_member_unban(guild, user):
+    log_kanal = discord.utils.get(guild.text_channels, name="mod-log")
+    if log_kanal:
+        embed = discord.Embed(
+            title="🔓 Üye Banı Kaldırıldı",
+            description=f"**Affedilen Üye:** {user.mention} ({user.name})",
+            color=discord.Color.blue(),
+        )
+        try:
+            await log_kanal.send(embed=embed)
+        except Exception:
+            pass
+
+
+@bot.event
+async def on_message_delete(message):
+    if message.author.bot or not message.guild:
+        return
+    log_kanal = discord.utils.get(message.guild.text_channels, name="mod-log")
+    if log_kanal:
+        embed = discord.Embed(
+            title="🗑️ Mesaj Silindi",
+            description=f"**Kanal:** {message.channel.mention}\n**Yazan:** {message.author.mention}\n**İçerik:** `{message.content or 'İçerik yok/Medya'}`",
+            color=discord.Color.red(),
+        )
+        embed.set_footer(text=f"Kullanıcı ID: {message.author.id}")
+        try:
+            await log_kanal.send(embed=embed)
+        except Exception:
+            pass
+
+
+@bot.event
+async def on_message_edit(before, after):
+    if before.author.bot or not before.guild or before.content == after.content:
+        return
+    log_kanal = discord.utils.get(before.guild.text_channels, name="mod-log")
+    if log_kanal:
+        embed = discord.Embed(
+            title="✏️ Mesaj Düzenlendi",
+            description=f"**Kanal:** {before.channel.mention}\n**Yazan:** {before.author.mention}\n**Eski Hali:** `{before.content}`\n**Yeni Hali:** `{after.content}`",
+            color=discord.Color.gold(),
+        )
+        try:
+            await log_kanal.send(embed=embed)
+        except Exception:
+            pass
+
+
+@bot.event
+async def on_member_update(before, after):
+    log_kanal = discord.utils.get(before.guild.text_channels, name="mod-log")
+    if not log_kanal:
+        return
+    if before.nick != after.nick:
+        embed = discord.Embed(
+            title="✍️ Kullanıcı Adı (Nick) Değişti",
+            description=f"**Üye:** {after.mention}\n**Eski İsim:** `{before.nick or before.name}`\n**Yeni İsim:** `{after.nick or after.name}`",
+            color=discord.Color.blue(),
+        )
+        try:
+            await log_kanal.send(embed=embed)
+        except Exception:
+            pass
+    if before.roles != after.roles:
+        eklenen = [r for r in after.roles if r not in before.roles]
+        silinen = [r for r in before.roles if r not in after.roles]
+        if eklenen or silinen:
+            islem_yapan = "Bilinmiyor / Bot"
+            await asyncio.sleep(0.5)
+            try:
+                async for entry in before.guild.audit_logs(limit=1, action=discord.AuditLogAction.member_role_update):
+                    if entry.target.id == after.id:
+                        islem_yapan = entry.user.mention
+                        break
+            except Exception:
+                pass
+            desc = f"**Üye:** {after.mention}\n**İşlemi Yapan Yetkili:** {islem_yapan}\n"
+            if eklenen:
+                desc += f"➕ **Eklenen Rol(ler):** {', '.join([r.name for r in eklenen])}\n"
+            if silinen:
+                desc += f"➖ **Alınan Rol(ler):** {', '.join([r.name for r in silinen])}\n"
+            embed = discord.Embed(title="🏷️ Rol Güncellendi", description=desc, color=discord.Color.purple())
+            try:
+                await log_kanal.send(embed=embed)
+            except Exception:
+                pass
+
+
+@bot.event
+async def on_voice_state_update(member, before, after):
+    if member.bot:
+        return
+    log_kanal = discord.utils.get(member.guild.text_channels, name="mod-log")
+    if log_kanal:
+        try:
+            if before.channel is not None and after.channel is None:
+                durum_mesaji = f"🔇 **{member.mention}** adlı kullanıcı **{before.channel.name}** ses kanalından ayrıldı."
+                await asyncio.sleep(0.5)
+                try:
+                    async for entry in member.guild.audit_logs(limit=1, action=discord.AuditLogAction.member_move):
+                        if entry.target.id == member.id:
+                            durum_mesaji = f"🔌 **{member.mention}**, **{entry.user.mention}** tarafından **{before.channel.name}** kanalından atıldı/bağlantısı kesildi!"
+                            break
+                except Exception:
+                    pass
+                await log_kanal.send(embed=discord.Embed(title="🔌 Ses Bağlantısı Kesildi", description=durum_mesaji, color=discord.Color.purple()))
+            elif before.channel is None and after.channel is not None:
+                await log_kanal.send(embed=discord.Embed(title="🔊 Ses Kanalına Girdi", description=f"{member.mention} kullanıcısı **{after.channel.name}** kanalına katıldı.", color=discord.Color.blue()))
+            elif before.channel != after.channel and before.channel is not None and after.channel is not None:
+                await log_kanal.send(embed=discord.Embed(title="🔀 Ses Kanalı Değiştirdi", description=f"{member.mention} kullanıcısı **{before.channel.name}** kanalından **{after.channel.name}** kanalına geçiş yaptı.", color=discord.Color.gold()))
+        except Exception:
+            pass
+
+    if before.channel and ("in Odası" in before.channel.name or "Among Us Odası" in before.channel.name):
+        if len(before.channel.members) == 0:
+            kilitli_odalilar.discard(before.channel.id)
+            try:
+                await before.channel.delete()
+            except Exception:
+                pass
+
+    if after.channel and after.channel.name == "➕ Oda Oluştur":
+        try:
+            yeni_kanal = await member.guild.create_voice_channel(f"🔊 | {member.name}'in Odası", category=after.channel.category)
+            await member.move_to(yeni_kanal)
+        except Exception:
+            pass
+
+    if after.channel and after.channel.name == "➕ Among Us Odası":
+        try:
+            yeni_kanal = await member.guild.create_voice_channel(f"🚀 | {member.name}'in Among Us Odası", category=after.channel.category, user_limit=12)
+            await member.move_to(yeni_kanal)
+        except Exception:
+            pass
+
+    simdiki_zaman = time.time()
+    if before.channel is None and after.channel is not None:
+        if not after.self_mute and not after.self_deaf:
+            ses_takip[member.id] = simdiki_zaman
+    elif before.channel is not None and after.channel is None:
+        if member.id in ses_takip:
+            dakika = int((simdiki_zaman - ses_takip.pop(member.id)) // 60)
+            if dakika > 0:
+                ses_xp[member.id] = ses_xp.get(member.id, 0) + (dakika * random.randint(10, 20))
+                veri_isaretle()
+
+
+@bot.event
+async def on_message(message):
+    if message.author.bot or not message.guild:
+        return
+
+    eski_oyunlari_temizle(message.channel.id)
+    mesaj_metni = tr_lower(message.content.strip())
+
+    if message.channel.id in refleks_oyunlari:
+        oyun = refleks_oyunlari[message.channel.id]
+        if oyun["aktif"] and mesaj_metni == oyun["kelime"]:
+            gecen_sure = round(time.time() - oyun["baslangic"], 2)
+            del refleks_oyunlari[message.channel.id]
+            await message.channel.send(
+                f"🏆 **Tebrikler {message.author.mention}!** Şimşek gibi çakarak **{gecen_sure} saniyede** doğru kelimeyi yazdın ve kazandın!\n\n🎁 **Ödülün (Günün Esprisi):** {random.choice(ESPRILER)}"
+            )
+            return
+
+    if message.channel.id in hizli_yaz_oyunlari:
+        oyun = hizli_yaz_oyunlari[message.channel.id]
+        hedef_cumle = oyun["cumle"]
+        if mesaj_metni == "iptal":
+            del hizli_yaz_oyunlari[message.channel.id]
+            await message.channel.send("🛑 Hızlı yazma yarışması iptal edildi.")
+            return
+        if mesaj_metni == hedef_cumle:
+            del hizli_yaz_oyunlari[message.channel.id]
+            await message.channel.send(
+                f"🏆 Tebrikler {message.author.mention}! Cümleyi en hızlı ve hatasız yazarak yarışı kazandın! **Çok akıllısın maşallah!** 👑✨"
+            )
+            return
+
+    if message.channel.id in milyoner_oyunlari:
+        oyun = milyoner_oyunlari[message.channel.id]
+        if message.author.id == oyun["oyuncu_id"] and mesaj_metni == "iptal":
+            del milyoner_oyunlari[message.channel.id]
+            await message.channel.send("🛑 Milyoner yarışması iptal edildi.")
+            return
+        if mesaj_metni in ["a", "b", "c", "d"] and message.author.id == oyun["oyuncu_id"]:
+            oyun["baslangic"] = time.time()
+            aktif_soru = oyun["sorular"][oyun["tur"]]
+            if mesaj_metni == aktif_soru["cevap"]:
+                oyun["tur"] += 1
+                if oyun["tur"] >= 5:
+                    del milyoner_oyunlari[message.channel.id]
+                    await message.channel.send(
+                        f"🏆 İNANILMAZ! {message.author.mention} tüm soruları doğru bildi ve **1.000.000 TL** Büyük Ödülü kazandı! **Çok akıllısın maşallah!** 👑✨"
+                    )
+                else:
+                    sonraki_soru = oyun["sorular"][oyun["tur"]]
+                    secenekler_metni = "\n".join(sonraki_soru["secenekler"])
+                    embed = discord.Embed(
+                        title=f"💰 Milyoner Yarışması | Soru {oyun['tur'] + 1} / 5",
+                        description=f"✅ **Doğru bildin!** Sıradaki Ödül: **{ODULLER[oyun['tur']]}**\n\n**Soru:** {sonraki_soru['soru']}\n\n{secenekler_metni}\n\n*Cevap vermek için harf yaz (A, B, C, D) | Çıkmak için: `iptal`*",
+                        color=discord.Color.gold(),
+                    )
+                    await message.channel.send(embed=embed)
+            else:
+                del milyoner_oyunlari[message.channel.id]
+                await message.channel.send(
+                    f"❌ Yanlış cevap! Yarışmadan elendin. Doğru cevap: **{aktif_soru['cevap'].upper()}** şıkkıydı."
+                )
+            return
+
+    if message.channel.id in adam_asmaca_oyunlari:
+        oyun = adam_asmaca_oyunlari[message.channel.id]
+        if mesaj_metni == "iptal":
+            del adam_asmaca_oyunlari[message.channel.id]
+            await message.channel.send(f"🛑 Adam Asmaca iptal edildi. Kelime: **{oyun['kelime'].upper()}**")
+            return
+        if mesaj_metni == oyun["kelime"]:
+            del adam_asmaca_oyunlari[message.channel.id]
+            await message.channel.send(
+                f"🎉 Tebrikler {message.author.mention}! Kelimeyi tek seferde bildin: **{oyun['kelime'].upper()}**. **Çok akıllısın maşallah!** 👑"
+            )
+            return
+        if len(mesaj_metni) == 1 and mesaj_metni.isalpha():
+            oyun["baslangic"] = time.time()
+            harf = mesaj_metni
+            if harf in oyun["tahminler"]:
+                await message.channel.send("⚠️ Bu harfi zaten söyledin!", delete_after=4)
+            elif harf in oyun["kelime"]:
+                oyun["tahminler"].append(harf)
+                gizli_goruntu = " ".join([h if h in oyun["tahminler"] or h == " " else "_" for h in oyun["kelime"]])
+                if "_" not in gizli_goruntu:
+                    del adam_asmaca_oyunlari[message.channel.id]
+                    await message.channel.send(
+                        f"🎉 Tebrikler {message.author.mention}! Kelimeyi bildin: **{oyun['kelime'].upper()}**. **Çok akıllısın maşallah!** 👑"
+                    )
+                else:
+                    await message.channel.send(
+                        f"✅ Doğru harf! Durum: `{gizli_goruntu}`\nSöylenenler: {', '.join(oyun['tahminler'])}"
+                    )
+            else:
+                oyun["tahminler"].append(harf)
+                oyun["can"] -= 1
+                if oyun["can"] <= 0:
+                    del adam_asmaca_oyunlari[message.channel.id]
+                    await message.channel.send(
+                        f"💀 Oyunu kaybettin! Doğru kelime: **{oyun['kelime'].upper()}**"
+                    )
+                else:
+                    gizli_goruntu = " ".join([h if h in oyun["tahminler"] or h == " " else "_" for h in oyun["kelime"]])
+                    await message.channel.send(
+                        f"❌ Yanlış harf! Kalan Can: **{oyun['can']}** ❤️\nDurum: `{gizli_goruntu}`"
+                    )
+
+    if message.channel.id in aktif_sorular:
+        if aktif_sorular[message.channel.id] in mesaj_metni:
+            del aktif_sorular[message.channel.id]
+            await message.channel.send(
+                f"🎉 Helal olsun {message.author.mention}, doğru bildin! **Çok akıllısın maşallah!** 👑"
+            )
+
+    if mesaj_metni in OTO_CEVAPLAR:
+        await message.channel.send(OTO_CEVAPLAR[mesaj_metni])
+
+    if message.mentions:
+        for user in message.mentions:
+            if user.id in afk_kullanicilar:
+                await message.channel.send(f"💤 **{user.name}** şu an uzakta (AFK). Sebep: *{afk_kullanicilar[user.id]}*")
+
+    if message.author.id in afk_kullanicilar and not mesaj_metni.startswith("!afk"):
+        del afk_kullanicilar[message.author.id]
+        try:
+            await message.channel.send(f"👋 Hoş geldin {message.author.mention}, AFK modundan çıktın!", delete_after=5)
+        except Exception:
+            pass
+
+    if message.channel.id in aktif_tahminler:
+        oyun = aktif_tahminler[message.channel.id]
+        if mesaj_metni == "iptal":
+            gizli_sayi = aktif_tahminler.pop(message.channel.id)["sayi"]
+            await message.channel.send(f"🛑 Sayı tahmin oyunu iptal edildi. Tutulan sayı **{gizli_sayi}** idi.")
+            return
+        try:
+            tahmin_sayi = int(message.content.strip())
+            gizli_sayi = oyun["sayi"]
+            if tahmin_sayi == gizli_sayi:
+                del aktif_tahminler[message.channel.id]
+                await message.channel.send(
+                    f"🎉 Helal olsun {message.author.mention}, doğru tahmin ettin! Sayı **{gizli_sayi}** idi. 🏆"
+                )
+            elif tahmin_sayi < gizli_sayi:
+                await message.add_reaction("⬆️")
+            else:
+                await message.add_reaction("⬇️")
+        except ValueError:
+            pass
+
+    for kelime in YASAKLI_KELIMELER:
+        if kelime in mesaj_metni:
+            try:
+                await message.delete()
+                await message.channel.send(
+                    f"⚠️ {message.author.mention}, bu sunucuda küfür ve hakaretlere izin verilmiyor!",
+                    delete_after=5,
+                )
+                return
+            except Exception:
+                pass
+
+    user_xp[message.author.id] = user_xp.get(message.author.id, 0) + random.randint(5, 15)
+    veri_isaretle()
+
+    await bot.process_commands(message)
+
+
+@bot.command(name="hatırlat", aliases=["hatirlat"])
+async def hatirlat(ctx, sure: int, *, mesaj: str):
+    if sure < 1 or sure > 86400:
+        await ctx.send("⚠️ Süre **1** ile **86400** saniye (24 saat) arasında olmalıdır! Örnek: `!hatırlat 60 Duyuru at`")
+        return
+
+    hatirlatici_id = f"{ctx.author.id}_{int(time.time() * 1000)}"
+    aktif_hatirlaticilar[hatirlatici_id] = {
+        "kullanici_id": ctx.author.id,
+        "kanal_id": ctx.channel.id,
+        "mesaj": mesaj,
+    }
+    await ctx.send(f"⏰ Tamam {ctx.author.mention}, **{sure} saniye** sonra seni şu notla hatırlatacağım: *{mesaj}*")
+
+    async def zamanlayici():
+        try:
+            await asyncio.sleep(sure)
+            kanal = bot.get_channel(ctx.channel.id)
+            if kanal:
+                await kanal.send(f"🔔 Hatırlatma {ctx.author.mention}: **{mesaj}**")
+        finally:
+            aktif_hatirlaticilar.pop(hatirlatici_id, None)
+
+    asyncio.create_task(zamanlayici())
+
+
+@bot.command(name="refleks")
+async def refleks(ctx):
+    if ctx.channel
