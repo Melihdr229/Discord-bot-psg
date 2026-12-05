@@ -473,7 +473,7 @@ def hedef_sohbet_kanali_bul(guild: discord.Guild):
 
 @bot.event
 async def on_ready():
-    print(f"Giriş yapıldı! Bot aktif: {bot.user} (v4.8 20 Oda İsim Havuzu)")
+    print(f"Giriş yapıldı! Bot aktif: {bot.user} (v4.9 Sade Oda İsimleri)")
     for dongu in [
         istatistik_guncelle,
         saatlik_soru_gonderici,
@@ -581,7 +581,7 @@ async def yirmi_dakika_oda_ismi_ve_refleks():
             onceki_isim = son_kanal_ismi.get(en_kalabalik_kanal.id)
             musait_isimler = [isim for isim in ODA_ISIM_HAVUZU if isim != onceki_isim] or ODA_ISIM_HAVUZU
             secilen_isim = random.choice(musait_isimler)
-            yeni_isim = f"🔥 {max_kisi} Kişi | {secilen_isim}"
+            yeni_isim = secilen_isim
 
             if en_kalabalik_kanal.name != yeni_isim:
                 try:
@@ -1627,7 +1627,7 @@ async def ban(ctx, member: discord.Member, *, sebep: str = "Belirtilmedi"):
 @bot.command(name="yardim", aliases=["yardım"])
 async def yardim(ctx):
     embed = discord.Embed(
-        title="🤖 Ultimate Mega Bot v4.8 - Komut Merkezi",
+        title="🤖 Ultimate Mega Bot v4.9 - Komut Merkezi",
         description="Sunucuyu yönetmek, korumak ve eğlenmek için tüm komutlar:",
         color=discord.Color.green(),
     )
@@ -1690,7 +1690,7 @@ async def yardim(ctx):
         inline=False,
     )
 
-    embed.set_footer(text="Ultimate Mega Bot v4.8 • 20 Oda İsim Havuzu Aktif")
+    embed.set_footer(text="Ultimate Mega Bot v4.9 • Sade Oda İsimleri Aktif")
     await ctx.send(embed=embed)
 
 
