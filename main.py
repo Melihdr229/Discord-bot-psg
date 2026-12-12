@@ -473,11 +473,17 @@ def hedef_sohbet_kanali_bul(guild: discord.Guild):
 
 @bot.event
 async def on_ready():
-    print(f"Giriş yapıldı! Bot aktif: {bot.user} (v5.1 Render Fix)")
+    print(f"Giriş yapıldı! Bot aktif: {bot.user} (v5.3 15 Dakikada Bir Oda Adı)")
+    try:
+        aktivite = discord.CustomActivity(name="Uganda Başkanı Yardımcısı")
+        await bot.change_presence(status=discord.Status.online, activity=aktivite)
+    except Exception as e:
+        print(f"Durum güncellenemedi: {e}")
+
     for dongu in [
         istatistik_guncelle,
         saatlik_soru_gonderici,
-        bes_dakika_oda_ismi_ve_refleks,
+        onbes_dakika_oda_ismi_ve_refleks,
         otomatik_kayit_dongusu,
     ]:
         if not dongu.is_running():
@@ -516,7 +522,7 @@ async def on_command_error(ctx, error):
         await ctx.send(f"⚠️ Komut çalışırken bir hata oluştu: `{error}`")
 
 
-@tasks.loop(minutes=5)
+@tasks.loop(minutes=15)
 async def istatistik_guncelle():
     for guild in bot.guilds:
         for channel in guild.voice_channels:
@@ -564,8 +570,8 @@ async def before_saatlik_soru():
     await bot.wait_until_ready()
 
 
-@tasks.loop(minutes=5)
-async def bes_dakika_oda_ismi_ve_refleks():
+@tasks.loop(minutes=15)
+async def onbes_dakika_oda_ismi_ve_refleks():
     for guild in bot.guilds:
         en_kalabalik_kanal = None
         max_kisi = 0
@@ -600,7 +606,7 @@ async def bes_dakika_oda_ismi_ve_refleks():
                 "kelime": rastgele_kelime,
             }
             try:
-                await kanal.send("⚡ **5 Dakikalık Hızlı Refleks Vakti!**\nHazırlanın... Rastgele bir komut patlayacak!")
+                await kanal.send("⚡ **15 Dakikalık Hızlı Refleks Vakti!**\nHazırlanın... Rastgele bir komut patlayacak!")
             except Exception:
                 refleks_oyunlari.pop(kanal.id, None)
                 continue
@@ -616,8 +622,8 @@ async def bes_dakika_oda_ismi_ve_refleks():
                     refleks_oyunlari.pop(kanal.id, None)
 
 
-@bes_dakika_oda_ismi_ve_refleks.before_loop
-async def before_bes_dakika_oda_ismi():
+@onbes_dakika_oda_ismi_ve_refleks.before_loop
+async def before_onbes_dakika_oda_ismi():
     await bot.wait_until_ready()
 
 
@@ -1427,7 +1433,7 @@ async def refleks_kanal_ayarla(ctx, kanal: discord.TextChannel):
     refleks_kanallari[ctx.guild.id] = kanal.id
     veri_kaydet(zorla=True)
     await ctx.send(
-        f"✅ 5 dakikalık otomatik refleks oyununun ve ses kanal isminin değiştirileceği kanal {kanal.mention} olarak ayarlandı!"
+        f"✅ 15 dakikalık otomatik refleks oyununun ve ses kanal isminin değiştirileceği kanal {kanal.mention} olarak ayarlandı!"
     )
 
 
@@ -1627,7 +1633,7 @@ async def ban(ctx, member: discord.Member, *, sebep: str = "Belirtilmedi"):
 @bot.command(name="yardim", aliases=["yardım"])
 async def yardim(ctx):
     embed = discord.Embed(
-        title="🤖 Ultimate Mega Bot v5.1 - Komut Merkezi",
+        title="🤖 Ultimate Mega Bot v5.3 - Komut Merkezi",
         description="Sunucuyu yönetmek, korumak ve eğlenmek için tüm komutlar:",
         color=discord.Color.green(),
     )
@@ -1677,7 +1683,7 @@ async def yardim(ctx):
         value=(
             "• `!doğrulama-aç` / `!doğrulama-kapat` - Yeni girenlere özel kanal bot kontrolünü açar / kapatır\n"
             "• `!doğrulama-test` - Özel doğrulama kanalını kendin üzerinde test edersin\n"
-            "• `!refleks-kanal #kanal` - 5 dakikalık otomatik refleks kanalını ayarlar\n"
+            "• `!refleks-kanal #kanal` - 15 dakikalık otomatik refleks kanalını ayarlar\n"
             "• `!rol-mesaj-kapat` / `!rol-mesaj-aç` - Toplu rol mesajı sistemini kapatır / açar\n"
             "• `!3saatliksoru #kanal` - 3 saatlik soruların atılacağı kanalı ayarlar\n"
             "• `!kurulum` - İstatistik sayaç kanallarını kurar\n"
@@ -1690,7 +1696,7 @@ async def yardim(ctx):
         inline=False,
     )
 
-    embed.set_footer(text="Ultimate Mega Bot v5.1 • Render Uyumlu")
+    embed.set_footer(text="Ultimate Mega Bot v5.3 • 15 Dakikada Bir Oda Adı Aktif")
     await ctx.send(embed=embed)
 
 
