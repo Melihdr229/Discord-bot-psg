@@ -32,6 +32,7 @@ kilitli_odalilar = set()
 aktif_tahminler = {}
 afk_kullanicilar = {}
 uyari_veritabani = {}
+not_veritabani = {}
 aktif_sorular = {}
 adam_asmaca_oyunlari = {}
 milyoner_oyunlari = {}
@@ -44,8 +45,6 @@ dm_kapali_kullanicilar = set()
 rol_mesaj_sistemi_kapali = set()
 dogrulama_kapali_sunucular = set()
 aktif_dogrulama_kanallari = {}
-son_ses_durumu = {}
-son_kanal_ismi = {}
 
 
 def veri_isaretle():
@@ -63,6 +62,7 @@ def veri_kaydet(zorla: bool = False):
             "ses_xp": {str(k): v for k, v in ses_xp.items()},
             "sunucu_autorol": {str(k): v for k, v in sunucu_autorol.items()},
             "uyari_veritabani": {str(k): v for k, v in uyari_veritabani.items()},
+            "not_veritabani": {str(k): v for k, v in not_veritabani.items()},
             "soru_kanallari": {str(k): v for k, v in soru_kanallari.items()},
             "refleks_kanallari": {str(k): v for k, v in refleks_kanallari.items()},
             "dm_kapali_kullanicilar": list(dm_kapali_kullanicilar),
@@ -79,7 +79,7 @@ def veri_kaydet(zorla: bool = False):
 
 
 def veri_yukle():
-    global user_xp, ses_xp, sunucu_autorol, uyari_veritabani
+    global user_xp, ses_xp, sunucu_autorol, uyari_veritabani, not_veritabani
     global soru_kanallari, refleks_kanallari, dm_kapali_kullanicilar
     global rol_mesaj_sistemi_kapali, dogrulama_kapali_sunucular
     if not os.path.exists(VERI_DOSYASI):
@@ -91,6 +91,7 @@ def veri_yukle():
         ses_xp = {int(k): v for k, v in veri.get("ses_xp", {}).items()}
         sunucu_autorol = {int(k): v for k, v in veri.get("sunucu_autorol", {}).items()}
         uyari_veritabani = {int(k): v for k, v in veri.get("uyari_veritabani", {}).items()}
+        not_veritabani = {str(k): v for k, v in veri.get("not_veritabani", {}).items()}
         soru_kanallari = {int(k): v for k, v in veri.get("soru_kanallari", {}).items()}
         refleks_kanallari = {int(k): v for k, v in veri.get("refleks_kanallari", {}).items()}
         dm_kapali_kullanicilar = set(veri.get("dm_kapali_kullanicilar", []))
@@ -131,29 +132,6 @@ ESPRILER = [
     "Hayat boştu, bisiklete biniyorum artık. 🚲",
     "Gözlerim kör oldu formattan sonra, ekranı sildim düzeldi. 💻",
     "Neden matematiğim kötü? Çünkü hayatın kendisi bir problem! 📐",
-]
-
-ODA_ISIM_HAVUZU = [
-    "Kurtlar Sofrası",
-    "Ejderha Havuzu",
-    "PUBG Toplanma Alanı",
-    "Divalar Sofrası",
-    "Komuta Merkezi",
-    "Efsaneler Salonu",
-    "Strateji Masası",
-    "Akademi Odası",
-    "Arena Girişi",
-    "Gece Vardiyası",
-    "Zirve Kulübü",
-    "Operasyon Odası",
-    "Kaptan Köşkü",
-    "Konsey Masası",
-    "Şampiyonlar Ligi",
-    "Gözlem Kulesi",
-    "Takım Kampı",
-    "İstişare Odası",
-    "Büyük Salon",
-    "Merkez Üs",
 ]
 
 REFLEKS_KELIMELERI = [
@@ -473,7 +451,7 @@ def hedef_sohbet_kanali_bul(guild: discord.Guild):
 
 @bot.event
 async def on_ready():
-    print(f"Giriş yapıldı! Bot aktif: {bot.user} (v5.3 15 Dakikada Bir Oda Adı)")
+    print(f"Giriş yapıldı! Bot aktif: {bot.user} (v6.1 Not Defteri & Sağlık Raporu)")
     try:
         aktivite = discord.CustomActivity(name="Uganda Başkanı Yardımcısı")
         await bot.change_presence(status=discord.Status.online, activity=aktivite)
@@ -483,7 +461,7 @@ async def on_ready():
     for dongu in [
         istatistik_guncelle,
         saatlik_soru_gonderici,
-        onbes_dakika_oda_ismi_ve_refleks,
+        onbes_dakika_refleks,
         otomatik_kayit_dongusu,
     ]:
         if not dongu.is_running():
@@ -571,32 +549,8 @@ async def before_saatlik_soru():
 
 
 @tasks.loop(minutes=15)
-async def onbes_dakika_oda_ismi_ve_refleks():
+async def onbes_dakika_refleks():
     for guild in bot.guilds:
-        en_kalabalik_kanal = None
-        max_kisi = 0
-        for vc in guild.voice_channels:
-            if any(etiket in vc.name for etiket in ["Toplam Üye:", "Kullanıcı:", "Bot Sayısı:", "Oda Oluştur", "Among Us Odası"]):
-                continue
-            kisi_sayisi = sum(1 for m in vc.members if not m.bot)
-            if kisi_sayisi > max_kisi:
-                max_kisi = kisi_sayisi
-                en_kalabalik_kanal = vc
-
-        if en_kalabalik_kanal and max_kisi > 0:
-            onceki_isim = son_kanal_ismi.get(en_kalabalik_kanal.id)
-            musait_isimler = [isim for isim in ODA_ISIM_HAVUZU if isim != onceki_isim] or ODA_ISIM_HAVUZU
-            secilen_isim = random.choice(musait_isimler)
-            yeni_isim = secilen_isim
-
-            if en_kalabalik_kanal.name != yeni_isim:
-                try:
-                    await en_kalabalik_kanal.edit(name=yeni_isim)
-                    son_ses_durumu[en_kalabalik_kanal.id] = max_kisi
-                    son_kanal_ismi[en_kalabalik_kanal.id] = secilen_isim
-                except discord.HTTPException as e:
-                    print(f"Ses kanal ismi güncellenemedi: {e}")
-
         kanal = hedef_sohbet_kanali_bul(guild)
         if kanal and kanal.id not in refleks_oyunlari:
             rastgele_kelime = random.choice(REFLEKS_KELIMELERI)
@@ -622,8 +576,8 @@ async def onbes_dakika_oda_ismi_ve_refleks():
                     refleks_oyunlari.pop(kanal.id, None)
 
 
-@onbes_dakika_oda_ismi_ve_refleks.before_loop
-async def before_onbes_dakika_oda_ismi():
+@onbes_dakika_refleks.before_loop
+async def before_onbes_dakika_refleks():
     await bot.wait_until_ready()
 
 
@@ -1008,6 +962,84 @@ async def on_message(message):
     veri_isaretle()
 
     await bot.process_commands(message)
+
+
+@bot.command(name="not")
+async def not_ekle(ctx, *, icerik: str):
+    icerik = icerik.strip()
+    if not icerik:
+        await ctx.send("⚠️ Kullanım: `!not <not metni>`")
+        return
+    anahtar = f"{ctx.guild.id}:{ctx.author.id}"
+    notlar = not_veritabani.setdefault(anahtar, [])
+    if len(notlar) >= 20:
+        await ctx.send("⚠️ En fazla **20** not kaydedebilirsin. Yeni not eklemek için `!not-sil <no>` kullan.")
+        return
+    notlar.append(icerik[:300])
+    veri_kaydet(zorla=True)
+    await ctx.send(f"📝 Not kaydedildi (**#{len(notlar)}**): *{icerik[:300]}*")
+
+
+@bot.command(name="notlar")
+async def not_listele(ctx):
+    anahtar = f"{ctx.guild.id}:{ctx.author.id}"
+    notlar = not_veritabani.get(anahtar, [])
+    if not notlar:
+        await ctx.send("ℹ️ Kayıtlı notun bulunmuyor. Eklemek için: `!not <not metni>`")
+        return
+    satirlar = [f"**{i + 1}.** {n}" for i, n in enumerate(notlar)]
+    embed = discord.Embed(
+        title=f"📓 {ctx.author.display_name} — Not Defteri",
+        description="\n".join(satirlar),
+        color=discord.Color.blurple(),
+    )
+    embed.set_footer(text="Silmek için: !not-sil <numara>")
+    await ctx.send(embed=embed)
+
+
+@bot.command(name="not-sil", aliases=["notsil"])
+async def not_sil(ctx, sira: int):
+    anahtar = f"{ctx.guild.id}:{ctx.author.id}"
+    notlar = not_veritabani.get(anahtar, [])
+    if sira < 1 or sira > len(notlar):
+        await ctx.send(f"⚠️ Geçerli bir not numarası girin (1 - {len(notlar)}).")
+        return
+    silinen = notlar.pop(sira - 1)
+    veri_kaydet(zorla=True)
+    await ctx.send(f"🗑️ Not silindi: *{silinen}*")
+
+
+@bot.command(name="temizlik-raporu", aliases=["temizlikraporu", "saglik", "sağlık"])
+@commands.has_permissions(manage_guild=True)
+async def temizlik_raporu(ctx):
+    g = ctx.guild
+    bot_sayisi = sum(1 for m in g.members if m.bot)
+    uye_sayisi = g.member_count - bot_sayisi
+    aktif_ses_uyesi = sum(1 for vc in g.voice_channels for m in vc.members if not m.bot)
+    embed = discord.Embed(title=f"🩺 {g.name} — Sunucu Sağlık Raporu", color=discord.Color.green())
+    embed.add_field(
+        name="👥 Üye Dağılımı",
+        value=f"Toplam: **{g.member_count}** | Üye: **{uye_sayisi}** | Bot: **{bot_sayisi}**",
+        inline=False,
+    )
+    embed.add_field(
+        name="🗂️ Kanal & Ses Durumu",
+        value=(
+            f"Kategori: **{len(g.categories)}** | Metin: **{len(g.text_channels)}** | "
+            f"Ses: **{len(g.voice_channels)}** (Seste aktif üye: **{aktif_ses_uyesi}**)"
+        ),
+        inline=False,
+    )
+    embed.add_field(
+        name="⚙️ Bot Bellek & Görevler",
+        value=(
+            f"Aktif Hatırlatıcı: **{len(aktif_hatirlaticilar)}** | "
+            f"AFK Üye: **{len(afk_kullanicilar)}** | "
+            f"15dk Refleks: **{'Aktif' if onbes_dakika_refleks.is_running() else 'Kapalı'}**"
+        ),
+        inline=False,
+    )
+    await ctx.send(embed=embed)
 
 
 @bot.command(name="hatırlat", aliases=["hatirlat"])
@@ -1433,7 +1465,7 @@ async def refleks_kanal_ayarla(ctx, kanal: discord.TextChannel):
     refleks_kanallari[ctx.guild.id] = kanal.id
     veri_kaydet(zorla=True)
     await ctx.send(
-        f"✅ 15 dakikalık otomatik refleks oyununun ve ses kanal isminin değiştirileceği kanal {kanal.mention} olarak ayarlandı!"
+        f"✅ 15 dakikalık otomatik refleks oyununun gönderileceği kanal {kanal.mention} olarak ayarlandı!"
     )
 
 
@@ -1633,7 +1665,7 @@ async def ban(ctx, member: discord.Member, *, sebep: str = "Belirtilmedi"):
 @bot.command(name="yardim", aliases=["yardım"])
 async def yardim(ctx):
     embed = discord.Embed(
-        title="🤖 Ultimate Mega Bot v5.3 - Komut Merkezi",
+        title="🤖 Ultimate Mega Bot v6.1 - Komut Merkezi",
         description="Sunucuyu yönetmek, korumak ve eğlenmek için tüm komutlar:",
         color=discord.Color.green(),
     )
@@ -1653,8 +1685,9 @@ async def yardim(ctx):
     )
 
     embed.add_field(
-        name="👤 2. Üye, Durum & Profil",
+        name="👤 2. Üye, Durum, Not & Profil",
         value=(
+            "• `!not <metin>` / `!notlar` / `!not-sil <no>` - Kişisel sunucu not defteri\n"
             "• `!hatırlat <süre_sn> <mesaj>` - Belirtilen süre sonra hatırlatma atar\n"
             "• `!durum` (`!aktif`) - Aktif ses odalarını, oyunları ve sunucu özetini gösterir\n"
             "• `!seviye` / `!ses-seviye` - Mesaj XP ve ses puanını gösterir\n"
@@ -1681,6 +1714,7 @@ async def yardim(ctx):
     embed.add_field(
         name="🛠️ 4. Güvenlik, Yönetim & Yetkili Komutları",
         value=(
+            "• `!temizlik-raporu` - Üye, kanal ve bot görev özetini çıkarır\n"
             "• `!doğrulama-aç` / `!doğrulama-kapat` - Yeni girenlere özel kanal bot kontrolünü açar / kapatır\n"
             "• `!doğrulama-test` - Özel doğrulama kanalını kendin üzerinde test edersin\n"
             "• `!refleks-kanal #kanal` - 15 dakikalık otomatik refleks kanalını ayarlar\n"
@@ -1696,7 +1730,7 @@ async def yardim(ctx):
         inline=False,
     )
 
-    embed.set_footer(text="Ultimate Mega Bot v5.3 • 15 Dakikada Bir Oda Adı Aktif")
+    embed.set_footer(text="Ultimate Mega Bot v6.1 • Not Defteri & Sağlık Raporu Aktif")
     await ctx.send(embed=embed)
 
 
