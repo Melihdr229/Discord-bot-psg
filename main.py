@@ -87,6 +87,8 @@ def veri_yukle():
     try:
         with open(VERI_DOSYASI, "r", encoding="utf-8") as f:
             veri = json.load(f)
+        if not isinstance(veri, dict):
+            return
         user_xp = {int(k): v for k, v in veri.get("user_xp", {}).items()}
         ses_xp = {int(k): v for k, v in veri.get("ses_xp", {}).items()}
         sunucu_autorol = {int(k): v for k, v in veri.get("sunucu_autorol", {}).items()}
@@ -451,7 +453,7 @@ def hedef_sohbet_kanali_bul(guild: discord.Guild):
 
 @bot.event
 async def on_ready():
-    print(f"Giriş yapıldı! Bot aktif: {bot.user} (v6.1 Not Defteri & Sağlık Raporu)")
+    print(f"Giriş yapıldı! Bot aktif: {bot.user} (v6.2 Kararlı)")
     try:
         aktivite = discord.CustomActivity(name="Uganda Başkanı Yardımcısı")
         await bot.change_presence(status=discord.Status.online, activity=aktivite)
@@ -965,19 +967,19 @@ async def on_message(message):
 
 
 @bot.command(name="not")
-async def not_ekle(ctx, *, icerik: str):
-    icerik = icerik.strip()
-    if not icerik:
+async def not_ekle(ctx, *, icerik: str = None):
+    if not icerik or not icerik.strip():
         await ctx.send("⚠️ Kullanım: `!not <not metni>`")
         return
+    temiz_icerik = icerik.strip()[:300]
     anahtar = f"{ctx.guild.id}:{ctx.author.id}"
     notlar = not_veritabani.setdefault(anahtar, [])
     if len(notlar) >= 20:
         await ctx.send("⚠️ En fazla **20** not kaydedebilirsin. Yeni not eklemek için `!not-sil <no>` kullan.")
         return
-    notlar.append(icerik[:300])
+    notlar.append(temiz_icerik)
     veri_kaydet(zorla=True)
-    await ctx.send(f"📝 Not kaydedildi (**#{len(notlar)}**): *{icerik[:300]}*")
+    await ctx.send(f"📝 Not kaydedildi (**#{len(notlar)}**): *{temiz_icerik}*")
 
 
 @bot.command(name="notlar")
@@ -998,10 +1000,13 @@ async def not_listele(ctx):
 
 
 @bot.command(name="not-sil", aliases=["notsil"])
-async def not_sil(ctx, sira: int):
+async def not_sil(ctx, sira: int = None):
     anahtar = f"{ctx.guild.id}:{ctx.author.id}"
     notlar = not_veritabani.get(anahtar, [])
-    if sira < 1 or sira > len(notlar):
+    if not notlar:
+        await ctx.send("ℹ️ Silinecek kayıtlı notun bulunmuyor.")
+        return
+    if sira is None or sira < 1 or sira > len(notlar):
         await ctx.send(f"⚠️ Geçerli bir not numarası girin (1 - {len(notlar)}).")
         return
     silinen = notlar.pop(sira - 1)
@@ -1014,7 +1019,7 @@ async def not_sil(ctx, sira: int):
 async def temizlik_raporu(ctx):
     g = ctx.guild
     bot_sayisi = sum(1 for m in g.members if m.bot)
-    uye_sayisi = g.member_count - bot_sayisi
+    uye_sayisi = max(0, g.member_count - bot_sayisi)
     aktif_ses_uyesi = sum(1 for vc in g.voice_channels for m in vc.members if not m.bot)
     embed = discord.Embed(title=f"🩺 {g.name} — Sunucu Sağlık Raporu", color=discord.Color.green())
     embed.add_field(
@@ -1665,7 +1670,7 @@ async def ban(ctx, member: discord.Member, *, sebep: str = "Belirtilmedi"):
 @bot.command(name="yardim", aliases=["yardım"])
 async def yardim(ctx):
     embed = discord.Embed(
-        title="🤖 Ultimate Mega Bot v6.1 - Komut Merkezi",
+        title="🤖 Ultimate Mega Bot v6.2 - Komut Merkezi",
         description="Sunucuyu yönetmek, korumak ve eğlenmek için tüm komutlar:",
         color=discord.Color.green(),
     )
@@ -1730,7 +1735,7 @@ async def yardim(ctx):
         inline=False,
     )
 
-    embed.set_footer(text="Ultimate Mega Bot v6.1 • Not Defteri & Sağlık Raporu Aktif")
+    embed.set_footer(text="Ultimate Mega Bot v6.2 • Kararlı Sürüm")
     await ctx.send(embed=embed)
 
 
