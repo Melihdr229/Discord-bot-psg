@@ -446,7 +446,7 @@ def hedef_sohbet_kanali_bul(guild: discord.Guild):
     if sohbet_kanali:
         return sohbet_kanali
     for kanal in guild.text_channels:
-        if kanal.permissions_for(guild.me).send_messages:
+        if guild.me and kanal.permissions_for(guild.me).send_messages:
             return kanal
     return None
 
@@ -809,3 +809,53 @@ async def on_message(message):
     if message.channel.id in refleks_oyunlari:
         oyun = refleks_oyunlari[message.channel.id]
         if oyun["aktif"] and mesaj_metni == oyun["kelime"]:
+            gecen_sure = round(time.time() - oyun["baslangic"], 2)
+            del refleks_oyunlari[message.channel.id]
+            await message.channel.send(
+                f"🏆 **Tebrikler {message.author.mention}!** Şimşek gibi çakarak **{gecen_sure} saniyede** doğru kelimeyi yazdın ve kazandın!\n\n🎁 **Ödülün (Günün Esprisi):** {random.choice(ESPRILER)}"
+            )
+            return
+
+    if message.channel.id in hizli_yaz_oyunlari:
+        oyun = hizli_yaz_oyunlari[message.channel.id]
+        hedef_cumle = oyun["cumle"]
+        if mesaj_metni == "iptal":
+            del hizli_yaz_oyunlari[message.channel.id]
+            await message.channel.send("🛑 Hızlı yazma yarışması iptal edildi.")
+            return
+        if mesaj_metni == hedef_cumle:
+            del hizli_yaz_oyunlari[message.channel.id]
+            await message.channel.send(
+                f"🏆 Tebrikler {message.author.mention}! Cümleyi en hızlı ve hatasız yazarak yarışı kazandın! **Çok akıllısın maşallah!** 👑✨"
+            )
+            return
+
+    if message.channel.id in milyoner_oyunlari:
+        oyun = milyoner_oyunlari[message.channel.id]
+        if message.author.id == oyun["oyuncu_id"] and mesaj_metni == "iptal":
+            del milyoner_oyunlari[message.channel.id]
+            await message.channel.send("🛑 Milyoner yarışması iptal edildi.")
+            return
+        if mesaj_metni in ["a", "b", "c", "d"] and message.author.id == oyun["oyuncu_id"]:
+            oyun["baslangic"] = time.time()
+            aktif_soru = oyun["sorular"][oyun["tur"]]
+            if mesaj_metni == aktif_soru["cevap"]:
+                oyun["tur"] += 1
+                if oyun["tur"] >= 5:
+                    del milyoner_oyunlari[message.channel.id]
+                    await message.channel.send(
+                        f"🏆 İNANILMAZ! {message.author.mention} tüm soruları doğru bildi ve **1.000.000 TL** Büyük Ödülü kazandı! **Çok akıllısın maşallah!** 👑✨"
+                    )
+                else:
+                    sonraki_soru = oyun["sorular"][oyun["tur"]]
+                    secenekler_metni = "\n".join(sonraki_soru["secenekler"])
+                    embed = discord.Embed(
+                        title=f"💰 Milyoner Yarışması | Soru {oyun['tur'] + 1} / 5",
+                        description=f"✅ **Doğru bildin!** Sıradaki Ödül: **{ODULLER[oyun['tur']]}**\n\n**Soru:** {sonraki_soru['soru']}\n\n{secenekler_metni}\n\n*Cevap vermek için harf yaz (A, B, C, D) | Çıkmak için: `iptal`*",
+                        color=discord.Color.gold(),
+                    )
+                    await message.channel.send(embed=embed)
+            else:
+                del milyoner_oyunlari[message.channel.id]
+                await message.channel.send(
+                    f"❌ Yanlış cevap! Yarışmadan elendin. Doğru cevap: **{
