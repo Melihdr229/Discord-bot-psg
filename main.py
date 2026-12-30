@@ -137,7 +137,7 @@ async def mod_log_gonder(guild: discord.Guild, embed: discord.Embed):
 
 
 async def denetim_kaydi_bul(guild: discord.Guild, action: discord.AuditLogAction, target_id: int = None, gecikme: float = 0.7):
-    if not guild:
+    if not guild or not guild.me or not guild.me.guild_permissions.view_audit_log:
         return None
     await asyncio.sleep(gecikme)
     now = discord.utils.utcnow()
@@ -483,9 +483,9 @@ def hedef_sohbet_kanali_bul(guild: discord.Guild):
 
 @bot.event
 async def on_ready():
-    print(f"Giriş yapıldı! Bot aktif: {bot.user} (v6.3 Tam Denetim Log)")
+    print(f"Giriş yapıldı! Bot aktif: {bot.user} (v6.4 Kararlı Log)")
     try:
-        aktivite = discord.CustomActivity(name="Uganda Başkanı Yardımcısı")
+        aktivite = discord.Game(name="Uganda Başkanı Yardımcısı")
         await bot.change_presence(status=discord.Status.online, activity=aktivite)
     except Exception as e:
         print(f"Durum güncellenemedi: {e}")
@@ -1132,57 +1132,4 @@ async def not_sil(ctx, sira: int = None):
     if not notlar:
         await ctx.send("ℹ️ Silinecek kayıtlı notun bulunmuyor.")
         return
-    if sira is None or sira < 1 or sira > len(notlar):
-        await ctx.send(f"⚠️ Geçerli bir not numarası girin (1 - {len(notlar)}).")
-        return
-    silinen = notlar.pop(sira - 1)
-    veri_kaydet(zorla=True)
-    await ctx.send(f"🗑️ Not silindi: *{silinen}*")
-
-
-@bot.command(name="temizlik-raporu", aliases=["temizlikraporu", "saglik", "sağlık"])
-@commands.has_permissions(manage_guild=True)
-async def temizlik_raporu(ctx):
-    g = ctx.guild
-    bot_sayisi = sum(1 for m in g.members if m.bot)
-    uye_sayisi = max(0, g.member_count - bot_sayisi)
-    aktif_ses_uyesi = sum(1 for vc in g.voice_channels for m in vc.members if not m.bot)
-    embed = discord.Embed(title=f"🩺 {g.name} — Sunucu Sağlık Raporu", color=discord.Color.green())
-    embed.add_field(
-        name="👥 Üye Dağılımı",
-        value=f"Toplam: **{g.member_count}** | Üye: **{uye_sayisi}** | Bot: **{bot_sayisi}**",
-        inline=False,
-    )
-    embed.add_field(
-        name="🗂️ Kanal & Ses Durumu",
-        value=(
-            f"Kategori: **{len(g.categories)}** | Metin: **{len(g.text_channels)}** | "
-            f"Ses: **{len(g.voice_channels)}** (Seste aktif üye: **{aktif_ses_uyesi}**)"
-        ),
-        inline=False,
-    )
-    embed.add_field(
-        name="⚙️ Bot Bellek & Görevler",
-        value=(
-            f"Aktif Hatırlatıcı: **{len(aktif_hatirlaticilar)}** | "
-            f"AFK Üye: **{len(afk_kullanicilar)}** | "
-            f"15dk Refleks: **{'Aktif' if onbes_dakika_refleks.is_running() else 'Kapalı'}**"
-        ),
-        inline=False,
-    )
-    await ctx.send(embed=embed)
-
-
-@bot.command(name="hatırlat", aliases=["hatirlat"])
-async def hatirlat(ctx, sure: int, *, mesaj: str):
-    if sure < 1 or sure > 86400:
-        await ctx.send("⚠️ Süre **1** ile **86400** saniye (24 saat) arasında olmalıdır! Örnek: `!hatırlat 60 Duyuru at`")
-        return
-
-    hatirlatici_id = f"{ctx.author.id}_{int(time.time() * 1000)}"
-    aktif_hatirlaticilar[hatirlatici_id] = {
-        "kullanici_id": ctx.author.id,
-        "kanal_id": ctx.channel.id,
-        "mesaj": mesaj,
-    }
-    await ctx.send(f"⏰ Tamam {ctx.author.mention}, **{sure} saniye** sonra seni şu notla hatırl
+    if
