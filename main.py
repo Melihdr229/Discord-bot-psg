@@ -117,6 +117,41 @@ def eski_oyunlari_temizle(kanal_id: int):
 
 veri_yukle()
 
+
+def mod_log_kanali_bul(guild: discord.Guild):
+    if not guild:
+        return None
+    return discord.utils.get(guild.text_channels, name="mod-log")
+
+
+async def mod_log_gonder(guild: discord.Guild, embed: discord.Embed):
+    kanal = mod_log_kanali_bul(guild)
+    if not kanal:
+        return
+    if not embed.timestamp:
+        embed.timestamp = discord.utils.utcnow()
+    try:
+        await kanal.send(embed=embed)
+    except Exception:
+        pass
+
+
+async def denetim_kaydi_bul(guild: discord.Guild, action: discord.AuditLogAction, target_id: int = None, gecikme: float = 0.7):
+    if not guild:
+        return None
+    await asyncio.sleep(gecikme)
+    now = discord.utils.utcnow()
+    try:
+        async for entry in guild.audit_logs(limit=6, action=action):
+            if (now - entry.created_at).total_seconds() > 15:
+                continue
+            if target_id is None or (getattr(entry.target, "id", None) == target_id):
+                return entry
+    except Exception:
+        return None
+    return None
+
+
 OTO_CEVAPLAR = {
     "sa": "as",
     "selamun aleyküm": "aleyküm selam",
@@ -252,18 +287,13 @@ async def uye_onayla_ve_karsila(member: discord.Member, test_modu: bool = False)
             except Exception:
                 pass
 
-    log_kanal = discord.utils.get(guild.text_channels, name="mod-log")
-    if log_kanal:
-        embed = discord.Embed(
-            title="✅ Üye Doğrulandı ve Katıldı",
-            description=f"**Üye:** {member.mention} ({member.name})\n**Toplam Üye:** {guild.member_count}",
-            color=discord.Color.green(),
-        )
-        embed.set_thumbnail(url=member.display_avatar.url)
-        try:
-            await log_kanal.send(embed=embed)
-        except Exception:
-            pass
+    embed = discord.Embed(
+        title="✅ Üye Doğrulandı ve Katıldı",
+        description=f"**Üye:** {member.mention} ({member.name})\n**ID:** `{member.id}`\n**Toplam Üye:** {guild.member_count}",
+        color=discord.Color.green(),
+    )
+    embed.set_thumbnail(url=member.display_avatar.url)
+    await mod_log_gonder(guild, embed)
 
     channel = discord.utils.get(guild.text_channels, name="hosgeldin") or discord.utils.get(guild.text_channels, name="giriş")
     if channel and not test_modu:
@@ -453,7 +483,7 @@ def hedef_sohbet_kanali_bul(guild: discord.Guild):
 
 @bot.event
 async def on_ready():
-    print(f"Giriş yapıldı! Bot aktif: {bot.user} (v6.2 Kararlı)")
+    print(f"Giriş yapıldı! Bot aktif: {bot.user} (v6.3 Tam Denetim Log)")
     try:
         aktivite = discord.CustomActivity(name="Uganda Başkanı Yardımcısı")
         await bot.change_presence(status=discord.Status.online, activity=aktivite)
@@ -586,6 +616,12 @@ async def before_onbes_dakika_refleks():
 @bot.event
 async def on_member_join(member):
     if member.bot:
+        embed = discord.Embed(
+            title="🤖 Sunucuya Bot Eklendi",
+            description=f"**Bot:** {member.mention} (`{member.id}`)",
+            color=discord.Color.blurple(),
+        )
+        await mod_log_gonder(member.guild, embed)
         return
     if member.guild.id in dogrulama_kapali_sunucular:
         await uye_onayla_ve_karsila(member, test_modu=False)
@@ -605,164 +641,254 @@ async def on_member_remove(member):
                 await kanal.delete(reason="Kullanıcı doğrulamayı tamamlamadan ayrıldı")
             except Exception:
                 pass
-    log_kanal = discord.utils.get(member.guild.text_channels, name="mod-log")
-    if not log_kanal:
+
+    entry = await denetim_kaydi_bul(member.guild, discord.AuditLogAction.kick, target_id=member.id)
+    if entry:
+        embed = discord.Embed(
+            title="👢 Üye Kicklendi (Atıldı)",
+            description=(
+                f"**Atılan:** {member.mention} ({member.name} | `{member.id}`)\n"
+                f"**Atan Yetkili:** {entry.user.mention} (`{entry.user.id}`)\n"
+                f"**Sebep:** {entry.reason or 'Belirtilmedi'}"
+            ),
+            color=discord.Color.orange(),
+        )
+        await mod_log_gonder(member.guild, embed)
         return
-    try:
-        async for entry in member.guild.audit_logs(limit=1, action=discord.AuditLogAction.kick):
-            if entry.target.id == member.id:
-                embed = discord.Embed(
-                    title="👢 Üye Kicklendi (Atıldı)",
-                    description=f"**Atılan:** {member.mention} ({member.name})\n**Atan Yetkili:** {entry.user.mention}\n**Sebep:** {entry.reason or 'Belirtilmedi'}",
-                    color=discord.Color.orange(),
-                )
-                await log_kanal.send(embed=embed)
-                return
-    except Exception:
-        pass
+
     embed = discord.Embed(
         title="📤 Sunucudan Ayrıldı",
-        description=f"**Üye:** {member.mention} ({member.name})",
+        description=f"**Üye:** {member.mention} ({member.name} | `{member.id}`)",
         color=discord.Color.dark_gray(),
     )
-    try:
-        await log_kanal.send(embed=embed)
-    except Exception:
-        pass
+    await mod_log_gonder(member.guild, embed)
 
 
 @bot.event
 async def on_member_ban(guild, user):
-    log_kanal = discord.utils.get(guild.text_channels, name="mod-log")
-    if log_kanal:
-        try:
-            async for entry in guild.audit_logs(limit=1, action=discord.AuditLogAction.ban):
-                if entry.target.id == user.id:
-                    embed = discord.Embed(
-                        title="🔨 Üye Banlandı (Yasaklandı)",
-                        description=f"**Yasaklanan:** {user.mention} ({user.name})\n**Yasaklayan Yetkili:** {entry.user.mention}\n**Sebep:** {entry.reason or 'Belirtilmedi'}",
-                        color=discord.Color.dark_red(),
-                    )
-                    await log_kanal.send(embed=embed)
-                    return
-        except Exception:
-            pass
+    entry = await denetim_kaydi_bul(guild, discord.AuditLogAction.ban, target_id=user.id)
+    yetkili = entry.user.mention if entry else "Bilinmiyor"
+    sebep = (entry.reason or "Belirtilmedi") if entry else "Belirtilmedi"
+    embed = discord.Embed(
+        title="🔨 Üye Banlandı (Yasaklandı)",
+        description=(
+            f"**Yasaklanan:** {user.mention} ({user.name} | `{user.id}`)\n"
+            f"**Yasaklayan Yetkili:** {yetkili}\n"
+            f"**Sebep:** {sebep}"
+        ),
+        color=discord.Color.dark_red(),
+    )
+    await mod_log_gonder(guild, embed)
 
 
 @bot.event
 async def on_member_unban(guild, user):
-    log_kanal = discord.utils.get(guild.text_channels, name="mod-log")
-    if log_kanal:
-        embed = discord.Embed(
-            title="🔓 Üye Banı Kaldırıldı",
-            description=f"**Affedilen Üye:** {user.mention} ({user.name})",
-            color=discord.Color.blue(),
-        )
-        try:
-            await log_kanal.send(embed=embed)
-        except Exception:
-            pass
+    entry = await denetim_kaydi_bul(guild, discord.AuditLogAction.unban, target_id=user.id)
+    yetkili = entry.user.mention if entry else "Bilinmiyor"
+    embed = discord.Embed(
+        title="🔓 Üye Banı Kaldırıldı",
+        description=f"**Affedilen Üye:** {user.mention} ({user.name} | `{user.id}`)\n**Açan Yetkili:** {yetkili}",
+        color=discord.Color.blue(),
+    )
+    await mod_log_gonder(guild, embed)
 
 
 @bot.event
 async def on_message_delete(message):
     if message.author.bot or not message.guild:
         return
-    log_kanal = discord.utils.get(message.guild.text_channels, name="mod-log")
-    if log_kanal:
-        embed = discord.Embed(
-            title="🗑️ Mesaj Silindi",
-            description=f"**Kanal:** {message.channel.mention}\n**Yazan:** {message.author.mention}\n**İçerik:** `{message.content or 'İçerik yok/Medya'}`",
-            color=discord.Color.red(),
-        )
-        embed.set_footer(text=f"Kullanıcı ID: {message.author.id}")
-        try:
-            await log_kanal.send(embed=embed)
-        except Exception:
-            pass
+    entry = await denetim_kaydi_bul(message.guild, discord.AuditLogAction.message_delete, gecikme=0.4)
+    silen = entry.user.mention if (entry and getattr(entry.target, "id", None) == message.author.id) else "Kendisi / Bilinmiyor"
+    embed = discord.Embed(
+        title="🗑️ Mesaj Silindi",
+        description=(
+            f"**Kanal:** {message.channel.mention}\n"
+            f"**Yazan:** {message.author.mention} (`{message.author.id}`)\n"
+            f"**Silen:** {silen}\n"
+            f"**İçerik:** `{message.content[:1000] if message.content else 'İçerik yok/Medya'}`"
+        ),
+        color=discord.Color.red(),
+    )
+    await mod_log_gonder(message.guild, embed)
+
+
+@bot.event
+async def on_bulk_message_delete(messages):
+    if not messages:
+        return
+    guild = messages[0].guild
+    kanal = messages[0].channel
+    if not guild:
+        return
+    entry = await denetim_kaydi_bul(guild, discord.AuditLogAction.message_bulk_delete, gecikme=0.5)
+    yetkili = entry.user.mention if entry else "Bilinmiyor"
+    embed = discord.Embed(
+        title="🧹 Toplu Mesaj Silindi",
+        description=f"**Kanal:** {kanal.mention}\n**Silinen Mesaj Sayısı:** **{len(messages)}**\n**İşlemi Yapan:** {yetkili}",
+        color=discord.Color.dark_red(),
+    )
+    await mod_log_gonder(guild, embed)
 
 
 @bot.event
 async def on_message_edit(before, after):
     if before.author.bot or not before.guild or before.content == after.content:
         return
-    log_kanal = discord.utils.get(before.guild.text_channels, name="mod-log")
-    if log_kanal:
-        embed = discord.Embed(
-            title="✏️ Mesaj Düzenlendi",
-            description=f"**Kanal:** {before.channel.mention}\n**Yazan:** {before.author.mention}\n**Eski Hali:** `{before.content}`\n**Yeni Hali:** `{after.content}`",
-            color=discord.Color.gold(),
-        )
-        try:
-            await log_kanal.send(embed=embed)
-        except Exception:
-            pass
+    embed = discord.Embed(
+        title="✏️ Mesaj Düzenlendi",
+        description=(
+            f"**Kanal:** {before.channel.mention}\n"
+            f"**Yazan:** {before.author.mention} (`{before.author.id}`)\n"
+            f"**Eski Hali:** `{before.content[:900]}`\n"
+            f"**Yeni Hali:** `{after.content[:900]}`"
+        ),
+        color=discord.Color.gold(),
+    )
+    await mod_log_gonder(before.guild, embed)
 
 
 @bot.event
 async def on_member_update(before, after):
-    log_kanal = discord.utils.get(before.guild.text_channels, name="mod-log")
-    if not log_kanal:
+    guild = before.guild
+    if not guild:
         return
+
     if before.nick != after.nick:
+        entry = await denetim_kaydi_bul(guild, discord.AuditLogAction.member_update, target_id=after.id)
+        degistiren = entry.user.mention if entry else "Bilinmiyor / Kendi"
         embed = discord.Embed(
             title="✍️ Kullanıcı Adı (Nick) Değişti",
-            description=f"**Üye:** {after.mention}\n**Eski İsim:** `{before.nick or before.name}`\n**Yeni İsim:** `{after.nick or after.name}`",
+            description=(
+                f"**Üye:** {after.mention} (`{after.id}`)\n"
+                f"**Değiştiren Yetkili:** {degistiren}\n"
+                f"**Eski İsim:** `{before.nick or before.name}`\n"
+                f"**Yeni İsim:** `{after.nick or after.name}`"
+            ),
             color=discord.Color.blue(),
         )
-        try:
-            await log_kanal.send(embed=embed)
-        except Exception:
-            pass
+        await mod_log_gonder(guild, embed)
+
+    if before.timed_out_until != after.timed_out_until:
+        entry = await denetim_kaydi_bul(guild, discord.AuditLogAction.member_update, target_id=after.id)
+        yetkili = entry.user.mention if entry else "Bilinmiyor"
+        durum = f"Susturuldu (`{after.timed_out_until}`)" if after.timed_out_until else "Susturma kaldırıldı"
+        embed = discord.Embed(
+            title="🔇 Zaman Aşımı / Susturma Güncellendi",
+            description=f"**Üye:** {after.mention}\n**Yetkili:** {yetkili}\n**Durum:** {durum}",
+            color=discord.Color.orange(),
+        )
+        await mod_log_gonder(guild, embed)
+
     if before.roles != after.roles:
         eklenen = [r for r in after.roles if r not in before.roles]
         silinen = [r for r in before.roles if r not in after.roles]
         if eklenen or silinen:
-            islem_yapan = "Bilinmiyor / Bot"
-            await asyncio.sleep(0.5)
-            try:
-                async for entry in before.guild.audit_logs(limit=1, action=discord.AuditLogAction.member_role_update):
-                    if entry.target.id == after.id:
-                        islem_yapan = entry.user.mention
-                        break
-            except Exception:
-                pass
+            entry = await denetim_kaydi_bul(guild, discord.AuditLogAction.member_role_update, target_id=after.id)
+            islem_yapan = entry.user.mention if entry else "Bilinmiyor / Bot"
             desc = f"**Üye:** {after.mention}\n**İşlemi Yapan Yetkili:** {islem_yapan}\n"
             if eklenen:
                 desc += f"➕ **Eklenen Rol(ler):** {', '.join([r.name for r in eklenen])}\n"
             if silinen:
                 desc += f"➖ **Alınan Rol(ler):** {', '.join([r.name for r in silinen])}\n"
             embed = discord.Embed(title="🏷️ Rol Güncellendi", description=desc, color=discord.Color.purple())
-            try:
-                await log_kanal.send(embed=embed)
-            except Exception:
-                pass
+            await mod_log_gonder(guild, embed)
+
+
+@bot.event
+async def on_guild_channel_create(channel):
+    entry = await denetim_kaydi_bul(channel.guild, discord.AuditLogAction.channel_create, target_id=channel.id)
+    yetkili = entry.user.mention if entry else "Bilinmiyor"
+    embed = discord.Embed(
+        title="📁 Kanal Oluşturuldu",
+        description=f"**Kanal:** {channel.mention} (`{channel.name}`)\n**Oluşturan:** {yetkili}",
+        color=discord.Color.teal(),
+    )
+    await mod_log_gonder(channel.guild, embed)
+
+
+@bot.event
+async def on_guild_channel_delete(channel):
+    entry = await denetim_kaydi_bul(channel.guild, discord.AuditLogAction.channel_delete, target_id=channel.id)
+    yetkili = entry.user.mention if entry else "Bilinmiyor"
+    embed = discord.Embed(
+        title="🗑️ Kanal Silindi",
+        description=f"**Kanal:** `{channel.name}` (`{channel.id}`)\n**Silen:** {yetkili}",
+        color=discord.Color.dark_red(),
+    )
+    await mod_log_gonder(channel.guild, embed)
+
+
+@bot.event
+async def on_guild_role_create(role):
+    entry = await denetim_kaydi_bul(role.guild, discord.AuditLogAction.role_create, target_id=role.id)
+    yetkili = entry.user.mention if entry else "Bilinmiyor"
+    embed = discord.Embed(
+        title="🆕 Rol Oluşturuldu",
+        description=f"**Rol:** {role.mention} (`{role.name}`)\n**Oluşturan:** {yetkili}",
+        color=discord.Color.green(),
+    )
+    await mod_log_gonder(role.guild, embed)
+
+
+@bot.event
+async def on_guild_role_delete(role):
+    entry = await denetim_kaydi_bul(role.guild, discord.AuditLogAction.role_delete, target_id=role.id)
+    yetkili = entry.user.mention if entry else "Bilinmiyor"
+    embed = discord.Embed(
+        title="❌ Rol Silindi",
+        description=f"**Rol:** `{role.name}` (`{role.id}`)\n**Silen:** {yetkili}",
+        color=discord.Color.red(),
+    )
+    await mod_log_gonder(role.guild, embed)
+
+
+@bot.event
+async def on_guild_update(before, after):
+    degisiklikler = []
+    if before.name != after.name:
+        degisiklikler.append(f"Ad: `{before.name}` → `{after.name}`")
+    if before.verification_level != after.verification_level:
+        degisiklikler.append(f"Doğrulama: `{before.verification_level}` → `{after.verification_level}`")
+    if before.icon != after.icon:
+        degisiklikler.append("Sunucu ikonu güncellendi")
+    if not degisiklikler:
+        return
+    entry = await denetim_kaydi_bul(after, discord.AuditLogAction.guild_update)
+    yetkili = entry.user.mention if entry else "Bilinmiyor"
+    embed = discord.Embed(
+        title="⚙️ Sunucu Ayarları Değişti",
+        description=f"**Yetkili:** {yetkili}\n" + "\n".join(f"• {d}" for d in degisiklikler),
+        color=discord.Color.blurple(),
+    )
+    await mod_log_gonder(after, embed)
 
 
 @bot.event
 async def on_voice_state_update(member, before, after):
     if member.bot:
         return
-    log_kanal = discord.utils.get(member.guild.text_channels, name="mod-log")
-    if log_kanal:
-        try:
-            if before.channel is not None and after.channel is None:
-                durum_mesaji = f"🔇 **{member.mention}** adlı kullanıcı **{before.channel.name}** ses kanalından ayrıldı."
-                await asyncio.sleep(0.5)
-                try:
-                    async for entry in member.guild.audit_logs(limit=1, action=discord.AuditLogAction.member_move):
-                        if entry.target.id == member.id:
-                            durum_mesaji = f"🔌 **{member.mention}**, **{entry.user.mention}** tarafından **{before.channel.name}** kanalından atıldı/bağlantısı kesildi!"
-                            break
-                except Exception:
-                    pass
-                await log_kanal.send(embed=discord.Embed(title="🔌 Ses Bağlantısı Kesildi", description=durum_mesaji, color=discord.Color.purple()))
-            elif before.channel is None and after.channel is not None:
-                await log_kanal.send(embed=discord.Embed(title="🔊 Ses Kanalına Girdi", description=f"{member.mention} kullanıcısı **{after.channel.name}** kanalına katıldı.", color=discord.Color.blue()))
-            elif before.channel != after.channel and before.channel is not None and after.channel is not None:
-                await log_kanal.send(embed=discord.Embed(title="🔀 Ses Kanalı Değiştirdi", description=f"{member.mention} kullanıcısı **{before.channel.name}** kanalından **{after.channel.name}** kanalına geçiş yaptı.", color=discord.Color.gold()))
-        except Exception:
-            pass
+    guild = member.guild
+
+    if before.channel is not None and after.channel is None:
+        entry = await denetim_kaydi_bul(guild, discord.AuditLogAction.member_disconnect, target_id=member.id)
+        if entry:
+            durum_mesaji = f"🔌 **{member.mention}**, **{entry.user.mention}** tarafından **{before.channel.name}** kanalından atıldı/bağlantısı kesildi!"
+        else:
+            durum_mesaji = f"🔇 **{member.mention}** adlı kullanıcı **{before.channel.name}** ses kanalından ayrıldı."
+        await mod_log_gonder(guild, discord.Embed(title="🔌 Ses Bağlantısı Kesildi", description=durum_mesaji, color=discord.Color.purple()))
+    elif before.channel is None and after.channel is not None:
+        await mod_log_gonder(guild, discord.Embed(title="🔊 Ses Kanalına Girdi", description=f"{member.mention} kullanıcısı **{after.channel.name}** kanalına katıldı.", color=discord.Color.blue()))
+    elif before.channel != after.channel and before.channel is not None and after.channel is not None:
+        entry = await denetim_kaydi_bul(guild, discord.AuditLogAction.member_move, target_id=member.id)
+        ek = f" *(Taşıyan: {entry.user.mention})*" if entry else ""
+        await mod_log_gonder(
+            guild,
+            discord.Embed(
+                title="🔀 Ses Kanalı Değiştirdi",
+                description=f"{member.mention} kullanıcısı **{before.channel.name}** kanalından **{after.channel.name}** kanalına geçiş yaptı.{ek}",
+                color=discord.Color.gold(),
+            ),
+        )
 
     if before.channel and ("in Odası" in before.channel.name or "Among Us Odası" in before.channel.name):
         if len(before.channel.members) == 0:
@@ -774,14 +900,14 @@ async def on_voice_state_update(member, before, after):
 
     if after.channel and after.channel.name == "➕ Oda Oluştur":
         try:
-            yeni_kanal = await member.guild.create_voice_channel(f"🔊 | {member.name}'in Odası", category=after.channel.category)
+            yeni_kanal = await guild.create_voice_channel(f"🔊 | {member.name}'in Odası", category=after.channel.category)
             await member.move_to(yeni_kanal)
         except Exception:
             pass
 
     if after.channel and after.channel.name == "➕ Among Us Odası":
         try:
-            yeni_kanal = await member.guild.create_voice_channel(f"🚀 | {member.name}'in Among Us Odası", category=after.channel.category, user_limit=12)
+            yeni_kanal = await guild.create_voice_channel(f"🚀 | {member.name}'in Among Us Odası", category=after.channel.category, user_limit=12)
             await member.move_to(yeni_kanal)
         except Exception:
             pass
@@ -1059,689 +1185,4 @@ async def hatirlat(ctx, sure: int, *, mesaj: str):
         "kanal_id": ctx.channel.id,
         "mesaj": mesaj,
     }
-    await ctx.send(f"⏰ Tamam {ctx.author.mention}, **{sure} saniye** sonra seni şu notla hatırlatacağım: *{mesaj}*")
-
-    async def zamanlayici():
-        try:
-            await asyncio.sleep(sure)
-            kanal = bot.get_channel(ctx.channel.id)
-            if kanal:
-                await kanal.send(f"🔔 Hatırlatma {ctx.author.mention}: **{mesaj}**")
-        finally:
-            aktif_hatirlaticilar.pop(hatirlatici_id, None)
-
-    asyncio.create_task(zamanlayici())
-
-
-@bot.command(name="refleks")
-async def refleks(ctx):
-    if ctx.channel.id in refleks_oyunlari:
-        await ctx.send("⚠️ Bu kanalda zaten devam eden bir refleks yarışı var!")
-        return
-    rastgele_kelime = random.choice(REFLEKS_KELIMELERI)
-    refleks_oyunlari[ctx.channel.id] = {"baslangic": time.time(), "aktif": False, "kelime": rastgele_kelime}
-    await ctx.send("⚡ **Refleks Oyunu Başladı!** Dikkatli ol, birazdan komut patlayacak...")
-    await asyncio.sleep(random.randint(3, 7))
-    if ctx.channel.id in refleks_oyunlari:
-        refleks_oyunlari[ctx.channel.id]["aktif"] = True
-        refleks_oyunlari[ctx.channel.id]["baslangic"] = time.time()
-        await ctx.send(f"🚨 **ŞİMDİ YAZ!** Sohbete ilk **`{rastgele_kelime}`** yazan kazanır!")
-
-
-@bot.command(name="milyoner")
-async def milyoner(ctx, kategori: str = None):
-    eski_oyunlari_temizle(ctx.channel.id)
-    if ctx.channel.id in milyoner_oyunlari:
-        await ctx.send("⚠️ Bu kanalda zaten devam eden bir Milyoner yarışması var! Bitirmek için `iptal` yaz.")
-        return
-    kategori = tr_lower(kategori) if kategori else None
-    tum_kategoriler = list(MILYONER_VERITABANI.keys())
-    secilen_kat = kategori if (kategori and kategori in tum_kategoriler) else random.choice(tum_kategoriler)
-    kategori_sorulari = MILYONER_VERITABANI[secilen_kat]
-    secilen_tur_sorulari = random.sample(kategori_sorulari, min(5, len(kategori_sorulari)))
-    milyoner_oyunlari[ctx.channel.id] = {
-        "oyuncu_id": ctx.author.id,
-        "sorular": secilen_tur_sorulari,
-        "tur": 0,
-        "baslangic": time.time(),
-    }
-    ilk_soru = secilen_tur_sorulari[0]
-    secenekler_metni = "\n".join(ilk_soru["secenekler"])
-    embed = discord.Embed(
-        title=f"💰 Kim Milyoner Olmak İster? ({secilen_kat.upper()})",
-        description=f"🎯 Yarışmacı: {ctx.author.mention}\n1. Soru Ödülü: **{ODULLER[0]}**\n\n**Soru:** {ilk_soru['soru']}\n\n{secenekler_metni}\n\n*Cevap için harf yaz (A, B, C, D) | Çıkmak için: `iptal`*",
-        color=discord.Color.gold(),
-    )
-    await ctx.send(embed=embed)
-
-
-@bot.command(name="adam-asmaca", aliases=["adamasmaca"])
-async def adam_asmaca(ctx, kategori: str = None):
-    eski_oyunlari_temizle(ctx.channel.id)
-    if ctx.channel.id in adam_asmaca_oyunlari:
-        await ctx.send("⚠️ Bu kanalda zaten devam eden bir Adam Asmaca oyunu var! İptal için `iptal` yaz.")
-        return
-    kategori = tr_lower(kategori) if kategori else None
-    if kategori and kategori in ASMACA_KATEGORILERI:
-        secilen_kelime = random.choice(ASMACA_KATEGORILERI[kategori])
-        kategori_adi = kategori.upper()
-    else:
-        rastgele_kat = random.choice(list(ASMACA_KATEGORILERI.keys()))
-        secilen_kelime = random.choice(ASMACA_KATEGORILERI[rastgele_kat])
-        kategori_adi = rastgele_kat.upper()
-    adam_asmaca_oyunlari[ctx.channel.id] = {
-        "kelime": secilen_kelime,
-        "tahminler": [],
-        "can": 6,
-        "baslangic": time.time(),
-    }
-    gizli_goruntu = " ".join(["_" if h != " " else "  " for h in secilen_kelime])
-    embed = discord.Embed(
-        title=f"🎮 Adam Asmaca Başladı! ({kategori_adi})",
-        description=f"Kelimeyi bulmak için tek harf veya kelimenin tamamını yaz!\n\n**Kelime:** `{gizli_goruntu}`\n❤️ **Kalan Can:** 6\n*(İptal etmek için `iptal` yaz)*",
-        color=discord.Color.blue(),
-    )
-    await ctx.send(embed=embed)
-
-
-@bot.command(name="hizli-yaz", aliases=["hızlı-yaz", "hizliyaz", "hızlıyaz"])
-async def hizli_yaz(ctx):
-    eski_oyunlari_temizle(ctx.channel.id)
-    if ctx.channel.id in hizli_yaz_oyunlari:
-        await ctx.send("⚠️ Bu kanalda zaten devam eden bir Hızlı Yazma yarışması var! İptal için `iptal` yaz.")
-        return
-    secilen_cumle = random.choice(HIZLI_YAZ_METINLERI)
-    hizli_yaz_oyunlari[ctx.channel.id] = {"cumle": secilen_cumle, "baslangic": time.time()}
-    embed = discord.Embed(
-        title="⚡ Hızlı Yazma Yarışması Başladı!",
-        description=f"Aşağıdaki cümleyi **en hızlı ve hatasız şekilde** yazan kazanır!\n\n> `{secilen_cumle}`",
-        color=discord.Color.blurple(),
-    )
-    await ctx.send(embed=embed)
-
-
-@bot.command(name="oyun-iptal", aliases=["oyuniptal"])
-async def oyun_iptal(ctx):
-    cid = ctx.channel.id
-    iptal_edilen = []
-    for ad, sozluk in [
-        ("Refleks", refleks_oyunlari),
-        ("Milyoner", milyoner_oyunlari),
-        ("Adam Asmaca", adam_asmaca_oyunlari),
-        ("Hızlı Yazma", hizli_yaz_oyunlari),
-        ("Sayı Tahmin", aktif_tahminler),
-    ]:
-        if cid in sozluk:
-            del sozluk[cid]
-            iptal_edilen.append(ad)
-    if iptal_edilen:
-        await ctx.send(f"🛑 Bu kanaldaki aktif oyun(lar) kapatıldı: **{', '.join(iptal_edilen)}**")
-    else:
-        await ctx.send("ℹ️ Bu kanalda şu an aktif bir oyun bulunmuyor.")
-
-
-@bot.command(name="satranç", aliases=["satranc"])
-async def satranc(ctx):
-    embed = discord.Embed(
-        title="♟️ Çevrimiçi Satranç Masası",
-        description="Arkadaşlarınla anında satranç oynamak için aşağıdaki butona tıkla!",
-        color=discord.Color.dark_theme(),
-    )
-    view = discord.ui.View()
-    view.add_item(discord.ui.Button(label="♟️ Satranç Oyna (Lichess)", url="https://lichess.org/", style=discord.ButtonStyle.link))
-    await ctx.send(embed=embed, view=view)
-
-
-@bot.command(name="gartic")
-async def gartic(ctx):
-    embed = discord.Embed(
-        title="🎨 Gartic Phone Odası",
-        description="Arkadaşlarınla eğlenceli çizim oynamak için hemen özel oda kur!",
-        color=discord.Color.orange(),
-    )
-    view = discord.ui.View()
-    view.add_item(discord.ui.Button(label="🎨 Gartic Phone Odası Kur", url="https://garticphone.com/tr", style=discord.ButtonStyle.link))
-    await ctx.send(embed=embed, view=view)
-
-
-@bot.command(name="tahmin")
-async def tahmin(ctx):
-    eski_oyunlari_temizle(ctx.channel.id)
-    if ctx.channel.id in aktif_tahminler:
-        await ctx.send("⚠️ Bu kanalda zaten devam eden bir sayı tahmin oyunu var! (1-100 arası sayı yaz veya `iptal` de)")
-        return
-    aktif_tahminler[ctx.channel.id] = {"sayi": random.randint(1, 100), "baslangic": time.time()}
-    await ctx.send("🎮 Sayı tahmin oyunu başladı (1-100)! Sohbete sayı yazarak tahmin et.")
-
-
-@bot.command(name="zar")
-async def zar(ctx):
-    await ctx.send(f"🎲 Zar: **{random.randint(1, 6)}**")
-
-
-@bot.command(name="yazıtura", aliases=["yazitura", "yazı-tura", "yazi-tura"])
-async def yazitura(ctx):
-    await ctx.send(f"🪙 Sonuç: **{random.choice(['Yazı', 'Tura'])}**")
-
-
-@bot.command(name="durum", aliases=["aktif"])
-async def durum(ctx):
-    eski_oyunlari_temizle(ctx.channel.id)
-    guild = ctx.guild
-
-    ses_satirlari = []
-    for vc in guild.voice_channels:
-        uyeler = [m.display_name for m in vc.members if not m.bot]
-        if uyeler:
-            ses_satirlari.append(f"🔊 **{vc.name}** ({len(uyeler)}): {', '.join(uyeler[:8])}")
-    ses_metni = "\n".join(ses_satirlari) if ses_satirlari else "Şu an ses kanallarında kimse yok."
-
-    aktif_oyunlar = []
-    for ad, sozluk in [
-        ("Refleks", refleks_oyunlari),
-        ("Milyoner", milyoner_oyunlari),
-        ("Adam Asmaca", adam_asmaca_oyunlari),
-        ("Hızlı Yazma", hizli_yaz_oyunlari),
-        ("Sayı Tahmin", aktif_tahminler),
-    ]:
-        if ctx.channel.id in sozluk:
-            aktif_oyunlar.append(ad)
-    oyun_metni = ", ".join(aktif_oyunlar) if aktif_oyunlar else "Bu kanalda aktif oyun yok."
-
-    dogrulama_durumu = "Kapalı" if guild.id in dogrulama_kapali_sunucular else "Aktif"
-    embed = discord.Embed(title=f"📡 {guild.name} — Canlı Durum", color=discord.Color.teal())
-    embed.add_field(name="🎙️ Aktif Ses Odaları", value=ses_metni, inline=False)
-    embed.add_field(name="🎮 Kanal Oyun Durumu", value=oyun_metni, inline=False)
-    embed.add_field(
-        name="🛡️ Sunucu Özet",
-        value=f"Üye: **{guild.member_count}** | Bot Kontrol: **{dogrulama_durumu}**",
-        inline=False,
-    )
-    await ctx.send(embed=embed)
-
-
-@bot.command(name="seviye")
-async def seviye(ctx, member: discord.Member = None):
-    member = member or ctx.author
-    xp = user_xp.get(member.id, 0)
-    await ctx.send(
-        embed=discord.Embed(
-            title=f"⭐ {member.name} Seviye",
-            description=f"XP: **{xp}** (Seviye: **{xp // 100}**)",
-            color=discord.Color.orange(),
-        )
-    )
-
-
-@bot.command(name="ses-seviye", aliases=["sesseviye"])
-async def ses_seviye(ctx, member: discord.Member = None):
-    member = member or ctx.author
-    puan = ses_xp.get(member.id, 0)
-    await ctx.send(
-        embed=discord.Embed(
-            title=f"🔊 {member.name} - Ses Puanı",
-            description=f"**{puan}** Puan",
-            color=discord.Color.blue(),
-        )
-    )
-
-
-@bot.command(name="sıralama", aliases=["siralama", "liderlik", "top"])
-async def siralama(ctx):
-    sirali_xp = sorted(user_xp.items(), key=lambda x: x[1], reverse=True)[:10]
-    sirali_ses = sorted(ses_xp.items(), key=lambda x: x[1], reverse=True)[:5]
-
-    mesaj_metni = "\n".join(
-        [f"**{i+1}.** <@{uid}> — `{xp} XP` (Seviye {xp // 100})" for i, (uid, xp) in enumerate(sirali_xp)]
-    ) or "Henüz mesaj XP verisi yok."
-
-    ses_metni = "\n".join(
-        [f"**{i+1}.** <@{uid}> — `{puan} Puan`" for i, (uid, puan) in enumerate(sirali_ses)]
-    ) or "Henüz ses puanı verisi yok."
-
-    embed = discord.Embed(title="🏆 Sunucu Liderlik Tablosu", color=discord.Color.gold())
-    embed.add_field(name="💬 En Aktif Yazışanlar (İlk 10)", value=mesaj_metni, inline=False)
-    embed.add_field(name="🔊 En Aktif Ses Kullanıcıları (İlk 5)", value=ses_metni, inline=False)
-    await ctx.send(embed=embed)
-
-
-@bot.command(name="afk")
-async def afk(ctx, *, sebep: str = "Belirtilmedi"):
-    afk_kullanicilar[ctx.author.id] = sebep
-    await ctx.send(f"💤 {ctx.author.mention} AFK moduna geçti. Sebep: *{sebep}*")
-
-
-@bot.command(name="profil")
-async def profil(ctx, member: discord.Member = None):
-    member = member or ctx.author
-    katilim = member.joined_at.strftime("%d/%m/%Y") if member.joined_at else "Bilinmiyor"
-    xp = user_xp.get(member.id, 0)
-    s_puan = ses_xp.get(member.id, 0)
-    embed = discord.Embed(
-        title=f"👤 {member.name}",
-        description=f"**Katılım:** {katilim}\n**Mesaj XP:** {xp} (Seviye {xp // 100})\n**Ses Puanı:** {s_puan}",
-        color=discord.Color.blue(),
-    )
-    embed.set_thumbnail(url=member.display_avatar.url)
-    await ctx.send(embed=embed)
-
-
-@bot.command(name="kullanıcı-bilgi", aliases=["kullanici-bilgi", "kb"])
-async def kullanici_bilgi(ctx, member: discord.Member = None):
-    member = member or ctx.author
-    katilim = member.joined_at.strftime("%d/%m/%Y") if member.joined_at else "Bilinmiyor"
-    hesap_kurulus = member.created_at.strftime("%d/%m/%Y")
-    embed = discord.Embed(
-        title=f"🔍 {member.name}",
-        description=f"**ID:** `{member.id}`\n**Hesap Kuruluş:** {hesap_kurulus}\n**Sunucuya Katılım:** {katilim}",
-        color=discord.Color.dark_blue(),
-    )
-    await ctx.send(embed=embed)
-
-
-@bot.command(name="sunucu-bilgi", aliases=["sunucubilgi", "sb"])
-async def sunucu_bilgi(ctx):
-    g = ctx.guild
-    sahip = g.owner.mention if g.owner else "Bilinmiyor"
-    await ctx.send(
-        embed=discord.Embed(
-            title=f"📊 {g.name}",
-            description=f"**Sahip:** {sahip}\n**Toplam Üye:** {g.member_count}\n**Metin Kanalı:** {len(g.text_channels)}\n**Ses Kanalı:** {len(g.voice_channels)}",
-            color=discord.Color.purple(),
-        )
-    )
-
-
-@bot.command(name="sayaç", aliases=["sayac"])
-async def sayac(ctx, hedef: int = 100):
-    g = ctx.guild
-    uye_sayisi = g.member_count
-    kalan = max(0, hedef - uye_sayisi)
-    embed = discord.Embed(
-        title="📊 Sunucu Sayaç & Hedef Durumu",
-        description=f"👥 **Toplam Üye:** {uye_sayisi}\n🎯 **Hedef Üye:** {hedef}\n⏳ **Hedefe Kalan:** {kalan} kişi",
-        color=discord.Color.teal(),
-    )
-    await ctx.send(embed=embed)
-
-
-@bot.command(name="öneri", aliases=["oneri"])
-async def oneri(ctx, *, metin: str):
-    try:
-        await ctx.message.delete()
-    except Exception:
-        pass
-    kanal = discord.utils.get(ctx.guild.text_channels, name="öneri") or ctx.channel
-    embed = discord.Embed(title="💡 Yeni Öneri", description=metin, color=discord.Color.gold())
-    embed.set_footer(text=f"Gönderen: {ctx.author.name}")
-    gonderilen = await kanal.send(embed=embed)
-    await gonderilen.add_reaction("👍")
-    await gonderilen.add_reaction("👎")
-
-
-@bot.command(name="git")
-async def git(ctx, member: discord.Member):
-    if not ctx.author.voice or not ctx.author.voice.channel:
-        await ctx.send("❌ Önce bir ses kanalına girmelisin!")
-        return
-    if not member.voice or not member.voice.channel:
-        await ctx.send(f"❌ {member.mention} şu an herhangi bir ses kanalında değil!")
-        return
-    hedef_kanal = member.voice.channel
-    if ctx.author.voice.channel == hedef_kanal:
-        await ctx.send(f"⚠️ Zaten {member.mention} ile aynı kanaldasın!")
-        return
-    await ctx.author.move_to(hedef_kanal)
-    await ctx.send(f"✅ Başarıyla {member.mention} kullanıcısının yanına (**{hedef_kanal.name}**) ışınlandın!")
-
-
-@bot.command(name="oda-kapat", aliases=["odakapat"])
-async def oda_kapat(ctx):
-    if ctx.author.voice and ctx.author.voice.channel:
-        kanal = ctx.author.voice.channel
-        await kanal.set_permissions(ctx.author, connect=True)
-        await kanal.set_permissions(ctx.guild.default_role, connect=False)
-        kilitli_odalilar.add(kanal.id)
-        await ctx.send(f"🔒 **{kanal.name}** odası dışarıdan gelenlere kapatıldı!")
-    else:
-        await ctx.send("❌ Önce bir ses odasına girmelisin!")
-
-
-@bot.command(name="oda-aç", aliases=["oda-ac", "odaac"])
-async def oda_ac_komut(ctx):
-    if ctx.author.voice and ctx.author.voice.channel:
-        kanal = ctx.author.voice.channel
-        await kanal.set_permissions(ctx.guild.default_role, connect=True)
-        kilitli_odalilar.discard(kanal.id)
-        await ctx.send(f"🔓 **{kanal.name}** odası yeniden herkese açıldı!")
-    else:
-        await ctx.send("❌ Önce bir ses odasına girmelisin!")
-
-
-@bot.command(name="doğrulama-aç", aliases=["dogrulama-ac", "dogrulamaac"])
-@commands.has_permissions(administrator=True)
-async def dogrulama_ac(ctx):
-    dogrulama_kapali_sunucular.discard(ctx.guild.id)
-    veri_kaydet(zorla=True)
-    await ctx.send("✅ Yeni gelenler için **özel kanal bot kontrolü (Captcha)** aktif edildi!")
-
-
-@bot.command(name="doğrulama-kapat", aliases=["dogrulama-kapat", "dogrulamakapat"])
-@commands.has_permissions(administrator=True)
-async def dogrulama_kapat(ctx):
-    dogrulama_kapali_sunucular.add(ctx.guild.id)
-    veri_kaydet(zorla=True)
-    await ctx.send("❌ Yeni gelenler için özel kanal bot kontrolü **kapatıldı!**")
-
-
-@bot.command(name="doğrulama-test", aliases=["dogrulama-test", "dogrulamatest"])
-@commands.has_permissions(administrator=True)
-async def dogrulama_test(ctx):
-    kanal = await ozel_dogrulama_baslat(ctx.author, test_modu=True)
-    if kanal:
-        await ctx.send(f"🧪 Test için sana özel doğrulama kanalı açıldı: {kanal.mention}", delete_after=10)
-
-
-@bot.command(name="kurulum")
-@commands.has_permissions(administrator=True)
-async def kurulum(ctx):
-    guild = ctx.guild
-    overwrites = {guild.default_role: discord.PermissionOverwrite(connect=False, view_channel=True)}
-    kategori = await guild.create_category("📊 İstatistikler")
-    await guild.create_voice_channel(f"📊 Toplam Üye: {guild.member_count}", category=kategori, overwrites=overwrites)
-    uye_sayisi = sum(1 for m in guild.members if not m.bot)
-    await guild.create_voice_channel(f"👤 Kullanıcı: {uye_sayisi}", category=kategori, overwrites=overwrites)
-    bot_sayisi = sum(1 for m in guild.members if m.bot)
-    await guild.create_voice_channel(f"🤖 Bot Sayısı: {bot_sayisi}", category=kategori, overwrites=overwrites)
-    await ctx.send("✅ Sunucu istatistik kanalları başarıyla kuruldu ve sayaçlar aktif edildi!")
-
-
-@bot.command(name="3saatliksoru")
-@commands.has_permissions(administrator=True)
-async def saatlik_soru_kanal_ayarla(ctx, kanal: discord.TextChannel):
-    soru_kanallari[ctx.guild.id] = kanal.id
-    veri_kaydet(zorla=True)
-    await ctx.send(f"✅ 3 saatlik bilgi sorularının gönderileceği kanal başarıyla {kanal.mention} olarak ayarlandı!")
-
-
-@bot.command(name="refleks-kanal", aliases=["reflekskanal"])
-@commands.has_permissions(administrator=True)
-async def refleks_kanal_ayarla(ctx, kanal: discord.TextChannel):
-    refleks_kanallari[ctx.guild.id] = kanal.id
-    veri_kaydet(zorla=True)
-    await ctx.send(
-        f"✅ 15 dakikalık otomatik refleks oyununun gönderileceği kanal {kanal.mention} olarak ayarlandı!"
-    )
-
-
-@bot.command(name="rol-mesaj-kapat")
-@commands.has_permissions(administrator=True)
-async def rol_mesaj_kapat(ctx):
-    rol_mesaj_sistemi_kapali.add(ctx.guild.id)
-    veri_kaydet(zorla=True)
-    await ctx.send("❌ Toplu rol mesajı gönderme özelliği bu sunucu için **kapatıldı!**")
-
-
-@bot.command(name="rol-mesaj-aç", aliases=["rol-mesaj-ac"])
-@commands.has_permissions(administrator=True)
-async def rol_mesaj_ac(ctx):
-    rol_mesaj_sistemi_kapali.discard(ctx.guild.id)
-    veri_kaydet(zorla=True)
-    await ctx.send("✅ Toplu rol mesajı gönderme özelliği bu sunucu için **tekrar açıldı!**")
-
-
-@bot.command(name="dm-kapat")
-async def dm_kapat(ctx):
-    dm_kapali_kullanicilar.add(ctx.author.id)
-    veri_kaydet(zorla=True)
-    await ctx.send(
-        f"🔒 {ctx.author.mention}, toplu rol mesajları senin için **kapatıldı!** Artık sana özelden duyuru gelmeyecek.",
-        delete_after=10,
-    )
-
-
-@bot.command(name="dm-aç", aliases=["dm-ac"])
-async def dm_ac(ctx):
-    dm_kapali_kullanicilar.discard(ctx.author.id)
-    veri_kaydet(zorla=True)
-    await ctx.send(f"🔓 {ctx.author.mention}, toplu rol mesajları senin için **tekrar açıldı!**", delete_after=10)
-
-
-@bot.command(name="autorol-ayarla")
-@commands.has_permissions(administrator=True)
-async def autorol_ayarla(ctx, *, rol_girdisi: str):
-    if ctx.message.role_mentions:
-        bulunan_rol = ctx.message.role_mentions[0]
-    else:
-        bulunan_rol = discord.utils.get(ctx.guild.roles, name=rol_girdisi.strip())
-    if bulunan_rol:
-        sunucu_autorol[ctx.guild.id] = bulunan_rol.name
-        veri_kaydet(zorla=True)
-        await ctx.send(f"✅ Doğrulamayı geçen yeni üyelere verilecek rol **{bulunan_rol.name}** olarak güncellendi!")
-    else:
-        await ctx.send(f"❌ `{rol_girdisi}` adında bir rol bulunamadı. Rolü `@rol` şeklinde etiketleyerek dene.")
-
-
-@bot.command(name="çekiliş", aliases=["cekilis"])
-@commands.has_permissions(administrator=True)
-async def cekilis(ctx, sure: int, *, odul: str):
-    if sure < 1:
-        await ctx.send("⚠️ Süre en az 1 saniye olmalıdır! Örnek: `!çekiliş 60 Nitro`")
-        return
-    try:
-        await ctx.message.delete()
-    except Exception:
-        pass
-    embed = discord.Embed(
-        title="🎉 ÇEKİLİŞ!",
-        description=f"Ödül: **{odul}**\nSüre: **{sure} saniye**\nKatılmak için 🎉 emojisine tıkla!",
-        color=discord.Color.magenta(),
-    )
-    msg = await ctx.send(embed=embed)
-    await msg.add_reaction("🎉")
-    await asyncio.sleep(sure)
-    try:
-        yeni_msg = await ctx.channel.fetch_message(msg.id)
-    except Exception:
-        return
-    reaction = discord.utils.get(yeni_msg.reactions, emoji="🎉")
-    users = [u async for u in reaction.users() if not u.bot] if reaction else []
-    if users:
-        kazanan = random.choice(users)
-        await ctx.send(f"🎊 Tebrikler {kazanan.mention}! **{odul}** kazandın!")
-    else:
-        await ctx.send("❌ Yeterli katılım olmadı.")
-
-
-@bot.command(name="rol-mesaj")
-@commands.has_permissions(administrator=True)
-async def rol_mesaj(ctx, role: discord.Role, *, mesaj: str):
-    if ctx.guild.id in rol_mesaj_sistemi_kapali:
-        await ctx.send("❌ Bu sunucuda toplu rol mesajı gönderme özelliği yöneticiler tarafından **kapatılmıştır!** Açmak için `!rol-mesaj-aç` yaz.")
-        return
-    try:
-        await ctx.message.delete()
-    except Exception:
-        pass
-    sayac = 0
-    engel_sayaci = 0
-    for member in role.members:
-        if not member.bot:
-            if member.id in dm_kapali_kullanicilar:
-                engel_sayaci += 1
-                continue
-            try:
-                await member.send(f"📩 **{ctx.guild.name}** duyurusu:\n\n{mesaj}")
-                sayac += 1
-            except Exception:
-                pass
-    await ctx.send(
-        f"✅ **{sayac}** kişiye özelden mesaj atıldı. (DM'sini kapatan **{engel_sayaci}** kişiye gönderilmedi).",
-        delete_after=10,
-    )
-
-
-@bot.command(name="uyarı", aliases=["uyari"])
-@commands.has_permissions(manage_messages=True)
-async def uyari(ctx, member: discord.Member, *, sebep: str = "Belirtilmedi"):
-    uyari_veritabani.setdefault(member.id, []).append(sebep)
-    veri_kaydet(zorla=True)
-    await ctx.send(f"⚠️ {member.mention} uyarıldı. Toplam Uyarı: **{len(uyari_veritabani[member.id])}** | Sebep: *{sebep}*")
-
-
-@bot.command(name="uyarılar", aliases=["uyarilar"])
-@commands.has_permissions(manage_messages=True)
-async def uyarilar(ctx, member: discord.Member):
-    sebepler = uyari_veritabani.get(member.id, [])
-    liste = "\n".join([f"**{i + 1}.** {s}" for i, s in enumerate(sebepler)]) if sebepler else "Temiz, hiç uyarısı yok."
-    await ctx.send(embed=discord.Embed(title=f"⚠️ {member.name} Uyarıları", description=liste, color=discord.Color.red()))
-
-
-@bot.command(name="uyarı-sil", aliases=["uyari-sil"])
-@commands.has_permissions(manage_messages=True)
-async def uyari_sil(ctx, member: discord.Member):
-    if member.id in uyari_veritabani and uyari_veritabani[member.id]:
-        uyari_veritabani[member.id].pop()
-        veri_kaydet(zorla=True)
-        await ctx.send(f"✅ {member.name} adlı üyenin son uyarısı silindi.")
-    else:
-        await ctx.send("❌ Bu üyenin silinecek uyarısı yok.")
-
-
-@bot.command(name="yavaşmod", aliases=["yavasmod", "yavaş-mod", "yavas-mod"])
-@commands.has_permissions(manage_channels=True)
-async def yavasmod(ctx, saniye: int):
-    if saniye < 0 or saniye > 21600:
-        await ctx.send("⚠️ Yavaş mod süresi 0 ile 21600 saniye arasında olmalıdır.")
-        return
-    await ctx.channel.edit(slowmode_delay=saniye)
-    await ctx.send("⏱️ Kanaldaki yavaş mod kapatıldı." if saniye == 0 else f"⏱️ Yavaş mod **{saniye} saniye** olarak ayarlandı.")
-
-
-@bot.command(name="kilit")
-@commands.has_permissions(manage_channels=True)
-async def kilit(ctx):
-    await ctx.channel.set_permissions(ctx.guild.default_role, send_messages=False)
-    await ctx.send("🔒 Kanal mesajlara kilitlendi.")
-
-
-@bot.command(name="aç", aliases=["ac"])
-@commands.has_permissions(manage_channels=True)
-async def ac(ctx):
-    await ctx.channel.set_permissions(ctx.guild.default_role, send_messages=True)
-    await ctx.send("🔓 Kanal mesajlara açıldı.")
-
-
-@bot.command(name="kanal-aç", aliases=["kanal-ac"])
-@commands.has_permissions(manage_channels=True)
-async def kanal_ac(ctx, *, kanal_adi: str):
-    yeni = await ctx.guild.create_text_channel(kanal_adi)
-    await ctx.send(f"✅ {yeni.mention} kanalı açıldı!")
-
-
-@bot.command(name="sil")
-@commands.has_permissions(manage_messages=True)
-async def sil(ctx, miktar: int = 5):
-    miktar = max(1, min(100, miktar))
-    deleted = await ctx.channel.purge(limit=miktar + 1)
-    await ctx.send(f"🧹 **{max(0, len(deleted) - 1)}** mesaj silindi!", delete_after=5)
-
-
-@bot.command(name="kick")
-@commands.has_permissions(kick_members=True)
-async def kick(ctx, member: discord.Member, *, sebep: str = "Belirtilmedi"):
-    if member == ctx.guild.owner or member.top_role >= ctx.author.top_role:
-        await ctx.send("⛔ Bu üyeyi atmak için rolünün ondan yüksek olması gerekir!")
-        return
-    await member.kick(reason=sebep)
-    await ctx.send(f"👢 **{member.name}** sunucudan atıldı. Sebep: *{sebep}*")
-
-
-@bot.command(name="ban")
-@commands.has_permissions(ban_members=True)
-async def ban(ctx, member: discord.Member, *, sebep: str = "Belirtilmedi"):
-    if member == ctx.guild.owner or member.top_role >= ctx.author.top_role:
-        await ctx.send("⛔ Bu üyeyi yasaklamak için rolünün ondan yüksek olması gerekir!")
-        return
-    await member.ban(reason=sebep)
-    await ctx.send(f"🔨 **{member.name}** sunucudan yasaklandı. Sebep: *{sebep}*")
-
-
-@bot.command(name="yardim", aliases=["yardım"])
-async def yardim(ctx):
-    embed = discord.Embed(
-        title="🤖 Ultimate Mega Bot v6.2 - Komut Merkezi",
-        description="Sunucuyu yönetmek, korumak ve eğlenmek için tüm komutlar:",
-        color=discord.Color.green(),
-    )
-
-    embed.add_field(
-        name="⚡ 1. Oyun & Refleks",
-        value=(
-            "• `!refleks` - Refleks yarışmasını manuel başlatır\n"
-            "• `!hızlı-yaz` - Hızlı yazma yarışması\n"
-            "• `!milyoner [kategori]` - 5 turlu Milyoner yarışması\n"
-            "• `!adam-asmaca [kategori]` - Adam asmaca oyunu\n"
-            "• `!oyun-iptal` - Kanaldaki takılı kalan oyunları kapatır\n"
-            "• `!satranç` / `!gartic` - Satranç ve Gartic Phone bağlantısı\n"
-            "• `!tahmin` / `!zar` / `!yazıtura` - Şans ve tahmin oyunları"
-        ),
-        inline=False,
-    )
-
-    embed.add_field(
-        name="👤 2. Üye, Durum, Not & Profil",
-        value=(
-            "• `!not <metin>` / `!notlar` / `!not-sil <no>` - Kişisel sunucu not defteri\n"
-            "• `!hatırlat <süre_sn> <mesaj>` - Belirtilen süre sonra hatırlatma atar\n"
-            "• `!durum` (`!aktif`) - Aktif ses odalarını, oyunları ve sunucu özetini gösterir\n"
-            "• `!seviye` / `!ses-seviye` - Mesaj XP ve ses puanını gösterir\n"
-            "• `!sıralama` - En aktif üyelerin liderlik tablosu\n"
-            "• `!profil` / `!kullanıcı-bilgi` - Kullanıcı bilgilerini gösterir\n"
-            "• `!sunucu-bilgi` / `!sayaç` - Sunucu ve üye hedef durumu\n"
-            "• `!afk <sebep>` - Uzakta moduna geçiş yapar\n"
-            "• `!öneri <mesaj>` - Sunucuya öneri gönderir\n"
-            "• `!dm-kapat` / `!dm-aç` - Toplu rol mesajlarını kendin için kapatır / açar"
-        ),
-        inline=False,
-    )
-
-    embed.add_field(
-        name="🚪 3. Ses Odaları",
-        value=(
-            "• `!git @kullanıcı` - Belirttiğin kişinin ses kanalına ışınlanırsın\n"
-            "• `!oda-kapat` / `!oda-aç` - Bulunduğun ses odasını kilitler / açar\n"
-            "• *Not: '➕ Oda Oluştur' veya '➕ Among Us Odası'na girerek özel oda açabilirsin.*"
-        ),
-        inline=False,
-    )
-
-    embed.add_field(
-        name="🛠️ 4. Güvenlik, Yönetim & Yetkili Komutları",
-        value=(
-            "• `!temizlik-raporu` - Üye, kanal ve bot görev özetini çıkarır\n"
-            "• `!doğrulama-aç` / `!doğrulama-kapat` - Yeni girenlere özel kanal bot kontrolünü açar / kapatır\n"
-            "• `!doğrulama-test` - Özel doğrulama kanalını kendin üzerinde test edersin\n"
-            "• `!refleks-kanal #kanal` - 15 dakikalık otomatik refleks kanalını ayarlar\n"
-            "• `!rol-mesaj-kapat` / `!rol-mesaj-aç` - Toplu rol mesajı sistemini kapatır / açar\n"
-            "• `!3saatliksoru #kanal` - 3 saatlik soruların atılacağı kanalı ayarlar\n"
-            "• `!kurulum` - İstatistik sayaç kanallarını kurar\n"
-            "• `!autorol-ayarla <@rol>` - Doğrulanan yeni gelenlere otomatik rol verir\n"
-            "• `!çekiliş <saniye> <ödül>` - Ödüllü çekiliş başlatır\n"
-            "• `!rol-mesaj <@rol> <mesaj>` - Roldeki herkese özelden mesaj atar\n"
-            "• `!uyarı` / `!uyarılar` / `!uyarı-sil` - Üye uyarı sistemi\n"
-            "• `!yavaşmod <saniye>` / `!kilit` / `!aç` / `!kanal-aç` / `!sil` / `!kick` / `!ban`"
-        ),
-        inline=False,
-    )
-
-    embed.set_footer(text="Ultimate Mega Bot v6.2 • Kararlı Sürüm")
-    await ctx.send(embed=embed)
-
-
-token = os.environ.get("DISCORD_TOKEN")
-if not token:
-    raise RuntimeError("DISCORD_TOKEN ortam değişkeni bulunamadı! Render Environment ayarlarını kontrol et.")
-
-keep_alive()
-bot.run(token)
+    await ctx.send(f"⏰ Tamam {ctx.author.mention}, **{sure} saniye** sonra seni şu notla hatırl
